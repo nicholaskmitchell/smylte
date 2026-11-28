@@ -1289,6 +1289,7 @@ def render_frame(
     frame: dict[str, Any], *, width: int, height: int,
     rotation: int = 0, fmt: str = "png", invert: bool = False,
     tabs: Sequence[str] | None = None,
+    face: str | None = None, palette: str | None = None, drawing: Any = None,
 ) -> tuple[bytes, str]:
     """Draw `frame` for a `width`×`height` panel. Returns (bytes, media type).
 
@@ -1314,7 +1315,17 @@ def render_frame(
     is the path every render took before the strip existed, byte for byte. The
     strip takes rows off one edge of the LAYOUT canvas, so a quarter turn, where
     that edge is a column of the buffer, is refused.
+
+    `face="desk"` draws the Rev E desk unit's Field notes face instead (see
+    `_render_desk`), and `palette` and `drawing` belong to it alone. Without
+    `face`, every call is the render it always was, byte for byte.
     """
+    if face is not None:
+        return _render_desk(frame, width=width, height=height, rotation=rotation,
+                            fmt=fmt, invert=invert, tabs=tabs, face=face,
+                            palette=palette, drawing=drawing)
+    if palette is not None or drawing is not None:
+        raise ValueError("palette and drawing apply only to the desk face")
     if rotation not in (0, 90, 180, 270):
         raise ValueError("rotation must be 0, 90, 180 or 270")
     if tabs is not None and rotation in (90, 270):
@@ -1348,6 +1359,56 @@ def render_frame(
         img.save(buf, "BMP")
         return buf.getvalue(), "image/bmp"
     raise ValueError(f"unhandled format {fmt!r}")
+
+
+# The faces `render_frame` draws besides the legacy one.
+FACES = ("desk",)
+
+
+def _render_desk(
+    frame: dict[str, Any], *, width: int, height: int, rotation: int, fmt: str,
+    invert: bool, tabs: Sequence[str] | None, face: str, palette: str | None,
+    drawing: Any,
+) -> tuple[bytes, str]:
+    """The desk face (`desk.py`), encoded as `render_frame` encodes a frame.
+
+    It is one panel's face, so it refuses every other size, and a quarter turn,
+    where its strip would be a column. It draws its own strip, so it takes no
+    `tabs`. `palette` is `mono` (the default) or `grey4`; a 4-grey image has no
+    raw packing until the owner picks the 4-grey panel, so `grey4` is PNG or
+    BMP only. A habits frame must carry the desk keys (`build_frame(desk=True)`).
+    """
+    # Imported here: desk.py builds on this module's helpers.
+    from . import desk
+
+    if face not in FACES:
+        raise ValueError(f"face must be one of {FACES}")
+    if (width, height) != (desk.WIDTH, desk.HEIGHT):
+        raise ValueError(f"the desk face is drawn for {desk.WIDTH}×{desk.HEIGHT}")
+    if rotation not in (0, 180):
+        raise ValueError("the desk face is drawn only at rotation 0 and 180")
+    if tabs is not None:
+        raise ValueError("the desk face draws its own strip")
+    if fmt not in ("png", "bmp", "raw"):
+        raise ValueError("format must be png, bmp or raw")
+    palette = palette or "mono"
+    if palette == "grey4" and fmt == "raw":
+        raise ValueError("a 4-grey render has no raw format")
+    if invert and fmt != "raw":
+        raise ValueError("invert applies only to raw")
+    if frame["display"]["mode"] == "habits" and "next" not in frame["habits"]:
+        raise ValueError("the desk face draws Today only from a frame built with desk=True")
+    img = desk.render(frame, palette=palette, drawing=drawing)
+    if rotation:
+        img = img.rotate(-rotation, expand=True)
+    if fmt == "raw":
+        return _pack_raw(img, invert), _RAW_MEDIA
+    buf = io.BytesIO()
+    if fmt == "png":
+        img.save(buf, "PNG", optimize=True)
+        return buf.getvalue(), "image/png"
+    img.save(buf, "BMP")
+    return buf.getvalue(), "image/bmp"
 
 
 def render_screen(

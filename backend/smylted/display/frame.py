@@ -37,6 +37,8 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from . import marks
+
 # How different calendars are told apart when there is no colour to tell them
 # apart with. On a 1-bit panel every colour is either ink or paper, so the
 # distinction has to be carried by the SHAPE of the chip: a filled block, a
@@ -68,6 +70,27 @@ _MONTHS = {
            "August", "September", "October", "November", "December"),
     "de": ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli",
            "August", "September", "Oktober", "November", "Dezember"),
+}
+# The desk face's date (`desk=True` only): the weekday written out over a short
+# date, "Wednesday" over "Nov 25", "Mittwoch" over "25. Nov.". Sunday-first like
+# `_WEEKDAYS_SHORT`. The German short months are the usual abbreviations, and the
+# four that are no longer abbreviated keep no full stop.
+_WEEKDAYS_LONG = {
+    "en": ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+           "Saturday"),
+    "de": ("Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag",
+           "Samstag"),
+}
+_MONTHS_SHORT = {
+    "en": ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
+           "Nov", "Dec"),
+    "de": ("Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.",
+           "Okt.", "Nov.", "Dez."),
+}
+# Each language's order for a day and a short month.
+_DATE_ORDER = {
+    "en": "{month} {day}",
+    "de": "{day}. {month}",
 }
 # The handful of words a display draws that are not data. A display has no
 # chrome to speak of on purpose, so this stays small; anything that grows it is
@@ -492,9 +515,34 @@ def build_calendar(
     }
 
 
+def desk_date(day: str, language: str) -> tuple[str, str]:
+    """The desk face's weekday and short date for `day`: ("Wednesday",
+    "Nov 25") in English, ("Mittwoch", "25. Nov.") in German."""
+    anchor = date.fromisoformat(day)
+    weekday = _WEEKDAYS_LONG.get(language, _WEEKDAYS_LONG["en"])[anchor.isoweekday() % 7]
+    month = _MONTHS_SHORT.get(language, _MONTHS_SHORT["en"])[anchor.month - 1]
+    order = _DATE_ORDER.get(language, _DATE_ORDER["en"])
+    return weekday, order.format(month=month, day=anchor.day)
+
+
+def _mark_seed(row: dict[str, Any]) -> dict[str, Any]:
+    """A desk row's `mark_seed`, when the row names its list and uid, else
+    nothing at all.
+
+    The app picks a row's hand of check and strike by `seedOf(taskKey)`,
+    `list + "\\0" + uid` (frontend/src/order.ts). The uid has no business in a
+    body anyone holding the display's URL can read, so the seed is computed
+    here and only the integer travels. A row without both falls back, on the
+    desk, to the seed of its title.
+    """
+    if row.get("list") is None or row.get("uid") is None:
+        return {}
+    return {"mark_seed": marks.seed_of(f"{row['list']}\u0000{row['uid']}")}
+
+
 def build_habits(
     *, rows: list[dict[str, Any]], planned: bool, language: str,
-    hide_done_habits: bool, hide_done_tasks: bool,
+    hide_done_habits: bool, hide_done_tasks: bool, desk: bool = False,
 ) -> dict[str, Any]:
     """The habits + tasks mode: today, in two blocks.
 
@@ -509,6 +557,12 @@ def build_habits(
     With `hide_done_habits` on, a finished habit leaves the screen — and a
     tracker that empties as the day goes has no way left to say how much of the
     day was done. "4 / 5" is that record, and it costs six characters.
+
+    `desk` is the Rev E desk face's opt-in, like `_ref`'s: only with it does a
+    row carry `mark_seed` and the block carry `next`, the first row not done in
+    plan order (the cursor `build_now` takes, in its item shape), which the desk
+    shows above the list with the highlighter. Without it the block is
+    byte-for-byte what it was.
     """
     habits, tasks = [], []
     for row in rows:
@@ -520,6 +574,7 @@ def build_habits(
             "source": row.get("source_id"),
             "estimate_minutes": row.get("estimate_minutes"),
             **_ref(row),
+            **(_mark_seed(row) if desk else {}),
         }
         (habits if row.get("kind") == "habit" else tasks).append(item)
     counts = {
@@ -530,7 +585,7 @@ def build_habits(
     }
     shown_habits = [h for h in habits if not (hide_done_habits and h["done"])]
     shown_tasks = [t for t in tasks if not (hide_done_tasks and t["done"])]
-    return {
+    block = {
         "planned": planned,
         "heading": text(language, "habits"),
         "day_heading": text(language, "day"),
@@ -551,6 +606,9 @@ def build_habits(
         "preview_text": text(language, "not_planned"),
         "preview_hint": text(language, "not_planned_hint"),
     }
+    if desk:
+        block["next"] = build_now(rows=rows, planned=planned, language=language)["current"]
+    return block
 
 
 def build_now(
@@ -632,6 +690,7 @@ def build_frame(
     events: list[dict[str, Any]] | None = None,
     rows: list[dict[str, Any]] | None = None,
     planned: bool = True,
+    desk: bool = False,
 ) -> dict[str, Any]:
     """The whole frame: what this display shows, right now, in one object.
 
@@ -640,6 +699,10 @@ def build_frame(
     only credential is that token; echoing it back into the body would put it in
     every cache, every screenshot of a debugging session and every firmware log
     that prints its own response.
+
+    `desk` adds what only the Rev E desk face draws (see `build_habits`, and
+    `weekday` and `date` on the habits block, from `desk_date`). Off, the frame
+    is byte-for-byte the one every client already reads.
     """
     language = language if language in _TEXT else "en"
     frame: dict[str, Any] = {
@@ -662,7 +725,10 @@ def build_frame(
             rows=rows or [], planned=planned, language=language,
             hide_done_habits=bool(display["hide_done_habits"]),
             hide_done_tasks=bool(display["hide_done_tasks"]),
+            desk=desk,
         )
+        if desk:
+            frame["habits"]["weekday"], frame["habits"]["date"] = desk_date(day, language)
     elif mode == "now":
         # `hide_done_*` is not read here, and that is not an oversight: this face
         # has no done rows to hide. The two settings stay habits-only rather than

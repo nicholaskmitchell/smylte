@@ -13,9 +13,9 @@ about the crown, each a coral spark in a soft glow; Start shakes leaves loose
 as by day; everything done fills the lantern's glass coral; overdue work drops
 a leaf or two by the pot, as by day.
 
-Paper (the desk unit, drawn for ink): the same tree at midday. The crown's
-underside away from the sun is a light tone and its lit side carries leaf
-scallops in the fine pen; the trunk is a solid stroke that tapers into the
+Paper (the desk unit, drawn for ink): the same tree at midday, without the
+crown's echo. The crown's underside away from the sun is a light tone and its
+lit side carries leaf scallops in the fine pen; the trunk is a solid stroke that tapers into the
 crown; the pot is a mid tone and the sill's front edge a light one. The fruit
 are solid with a glint; the bird that comes with everything done is a solid
 silhouette, and the watering can of a day with nothing planned a light tone.
@@ -434,8 +434,9 @@ def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
     b.solid(_trunk_solid(s), part='trunk')
     for i, f in enumerate(s['forks']):
         b.line(f, part=f'branch:{i}')
+    # No echo: in ink, with the fruit and the scallops, its upturned hook made
+    # the crown a smiling face. It still decides the shade's side.
     b.line(s['canopy'], part='canopy')
-    b.line(s['echo'], part='echo')
     fruit = s['fruit']()
     leaves = r.fork('leaves')
     for j, (x, y) in enumerate(_clusters(s, leaves.fork('spots'), outer + inner)):

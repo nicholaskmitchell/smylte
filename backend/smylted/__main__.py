@@ -6,6 +6,7 @@
   python -m smylted secrets set NAME              # store a secret (prompted, never argv)
   python -m smylted secrets clear NAME            # delete a stored secret
   python -m smylted secrets migrate --to file|keyring
+  python -m smylted desk-preview --out DIR [--date D] [--subject S]   # the desk face's previews
   python -m smylted                  # run the server on 127.0.0.1:8080
 """
 from __future__ import annotations
@@ -31,6 +32,10 @@ def main() -> int:
         from .mail.cli import secrets_main
 
         return secrets_main(args[1:])
+    if args and args[0] == "desk-preview":
+        from .display.preview import main as preview_main
+
+        return preview_main(args[1:])
 
     import uvicorn
 

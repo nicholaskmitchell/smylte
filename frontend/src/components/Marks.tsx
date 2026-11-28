@@ -89,7 +89,7 @@ function lineBoxes(el: HTMLElement, skip: Element): Line[] {
 }
 
 /** A wavy line across one line box, a little different each time. */
-function wave(l: Line, seed: number): string {
+export function wave(l: Line, seed: number): string {
   const y = l.y + l.h * 0.56
   const amp = 1.1
   const steps = Math.max(2, Math.round(l.w / 18))

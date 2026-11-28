@@ -21,11 +21,15 @@ anchored to the canvas, so neighbouring areas of one tone share their lines.
 The coral fills (`accent` marks) keep the owner's 17 Nov rule
 (docs/fieldnotes-gaps.md): a fill HATCH_FROM units across or more prints in the
 mid tone inside its ink outline; a smaller one prints solid; a round reward
-marked paper='glint' (a fruit) prints solid with a spot of paper in it.
+marked paper='glint' (a fruit) prints solid with a spot of paper in it; a fill
+marked paper='light' (a note pinned to the wall) prints as paper inside its
+outline, at any size.
 
 In 4-grey (levels 0 paper, 1 light, 2 dark, 3 ink) a tone is flat instead of
-hatched: light is level 1, mid and every coral fill level 2 (a fruit keeps its
-glint), and lines and solids level 3.
+hatched: light and the paper='light' fills are level 1, mid and every other
+coral fill level 2, a glinted reward level 3 with its glint (solid, as on the
+1-bit panel, so the fruit are the darkest things in the picture), and lines
+and solids level 3.
 """
 from __future__ import annotations
 
@@ -55,6 +59,7 @@ LEVEL_DARK = 0x80
 LEVEL_INK = 0
 TONE_LEVELS = {'light': LEVEL_LIGHT, 'mid': LEVEL_DARK}
 ACCENT_LEVEL = LEVEL_DARK
+GLINT_LEVEL = LEVEL_INK    # a reward marked paper='glint'
 
 
 def pen_px(px_per_unit: float) -> int:

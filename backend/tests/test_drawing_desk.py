@@ -5,15 +5,18 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import hmac
+import itertools
+import math
 from datetime import date, timedelta
 
 import pytest
+from PIL import ImageChops, ImageFilter
 
 from smylted import drawing
 from smylted.drawing import DayState, Rng, SketchBuilder, desk_drawing, desk_seed, pen, subjects
 from smylted.drawing.checks import polyline
 from smylted.drawing.ink import HATCH_FROM, LEVEL_DARK, LEVEL_INK, LEVEL_LIGHT, LEVEL_PAPER
-from smylted.drawing.paper import MIN_WIDTH, one_bit, paper_image
+from smylted.drawing.paper import MIN_WIDTH, REWARD_RING_PX, one_bit, paper_image
 from smylted.drawing.schedule import ANCHOR
 from smylted.drawing.subjects import assert_declarative, has_paper, paper_sketch
 
@@ -39,6 +42,10 @@ NOT_YET_ON_PAPER = ['seedlings', 'bookshelf', 'kite', 'feeder', 'tidepool', 'lig
 
 def _paper_params():
     return [pytest.param(s, id=s.id) for s in subjects.ROSTER if has_paper(s)]
+
+
+def _subject(subject_id):
+    return next(s for s in subjects.ROSTER if s.id == subject_id)
 
 
 def _renders(subject, state):
@@ -140,7 +147,8 @@ def test_paper_stays_airy_at_desk_size(subject):
 def test_every_paper_reward_is_hatched_or_glinted(subject):
     """The owner's 17 Nov rule on paper: a coral fill 8 units across or more
     is a hatch, never a solid block; a fruit is solid with its glint. Every
-    one of the twelve is one or the other."""
+    one of the twelve is one or the other; a light card, paper inside its
+    outline, counts with the hatches."""
     for where, s in _renders(subject, FULL):
         img = one_bit(paper_image(s, DESK_PX))
         ppu = DESK_PX / s.view_box[2]
@@ -166,13 +174,18 @@ def test_every_paper_reward_is_hatched_or_glinted(subject):
 
 
 @pytest.mark.parametrize('subject', _paper_params())
-def test_four_grey_holds_exactly_the_four_levels(subject):
+def test_four_grey_holds_only_the_four_levels(subject):
     sketch = desk_drawing(DAY, 'desk-salt', FULL, subject_id=subject.id)
     img = paper_image(sketch, DESK_PX, levels=4)
     assert img.mode == 'L' and img.size == (224, 280)
     hist = img.histogram()
-    # Every tone this subject uses is there, and nothing between them.
-    assert {v for v in range(256) if hist[v]} == FOUR
+    levels = {v for v in range(256) if hist[v]}
+    # Nothing between the four levels, and paper and ink always. The desk's
+    # notes print light, so it has no dark level; the tree (its pot) and the
+    # washing line use all four.
+    assert levels <= FOUR and {LEVEL_PAPER, LEVEL_INK} <= levels
+    if subject.id in ('tree', 'washing-line'):
+        assert levels == FOUR
 
 
 def test_four_grey_maps_each_role_to_its_level():
@@ -210,6 +223,199 @@ def test_two_levels_hatch_the_tones():
     assert 0.18 <= light <= 0.32, light
     assert 0.30 <= mid <= 0.45, mid
     assert light < mid
+
+
+def test_a_light_fill_is_paper_in_one_bit_and_the_light_tone_in_four_grey():
+    b = SketchBuilder("t", 'paper', Rng("light"))
+    b.filled(pen.poly((10, 10), (70, 10), (70, 70), (10, 70)), paper='light')
+    b.filled(pen.poly((90, 10), (150, 10), (150, 70), (90, 70)))
+    sketch = b.build(DayState())
+    img = one_bit(paper_image(sketch, DESK_PX))
+    ppu = DESK_PX / 160
+    light = _ink_in(img, tuple(round(v * ppu) for v in (16, 16, 64, 64)))
+    mid = _ink_in(img, tuple(round(v * ppu) for v in (96, 16, 144, 64)))
+    assert light == 0 and 0.30 <= mid <= 0.45, (light, mid)
+    # Paper inside its ink outline.
+    assert _ink_in(img, tuple(round(v * ppu) for v in (8, 8, 12, 72))) > 0.2
+    grey = paper_image(sketch, 240, levels=4)
+    assert grey.getpixel((60, 60)) == LEVEL_LIGHT
+    assert grey.getpixel((180, 60)) == LEVEL_DARK
+
+
+def test_the_writing_on_a_small_light_card_keeps_the_fine_pen():
+    """The 2/3 pen keeps paper round a short detail inside a small solid
+    reward; a light card is paper inside already, so its lines keep the fine
+    pen however short they are."""
+    when = (('reward', 0),)
+
+    def line(card: bool):
+        b = SketchBuilder("t", 'paper', Rng("card"))
+        if card:
+            b.filled(pen.poly((71, 95), (83, 95), (83, 103), (71, 103)), when=when, part='card',
+                     paper='light')
+        b.line(pen.line((74, 99), (78, 99)), when=when, key='writing', part='card',
+               weight='fine')
+        return b.build(DayState(rewards=1))
+
+    assert 4 + 2 * pen.WOBBLE < HATCH_FROM
+    on_card = line(True)
+    card = dataclasses.replace(on_card, marks=tuple(m for m in on_card.marks
+                                                    if m.weight != 'fine'))
+    written = ImageChops.subtract(_ink_of(_printed(on_card, 2)), _ink_of(_printed(card, 2)))
+    alone = _ink_of(_printed(line(False), 2))
+    assert written.histogram()[255] == alone.histogram()[255] > 0
+
+
+def _ink_of(img):
+    """255 where a one-bit image or a 4-grey one is not paper."""
+    return img.convert('L').point(lambda v: 0 if v == 255 else 255)
+
+
+def _printed(sketch, levels: int):
+    """The drawing as the panel shows it: through `one_bit` at two levels."""
+    img = paper_image(sketch, DESK_PX, levels=levels)
+    return one_bit(img) if levels == 2 else img
+
+
+def _ring_clear(fruit, scene, *, px: float = 2.0) -> bool:
+    """Whether every pixel within `px` of `fruit`'s ink (255) is paper in
+    `scene` or the fruit's own ink: the paper ring round a reward."""
+    box = fruit.getbbox()
+    if box is None:
+        return True
+    pad = math.ceil(px)
+    x0, y0 = max(0, box[0] - pad), max(0, box[1] - pad)
+    x1, y1 = min(fruit.width, box[2] + pad), min(fruit.height, box[3] + pad)
+    f, sc = fruit.load(), scene.load()
+    inked = [(x, y) for y in range(y0, y1) for x in range(x0, x1) if f[x, y]]
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            if f[x, y] or not sc[x, y]:
+                continue
+            if any(math.hypot(x - u, y - v) <= px for u, v in inked if abs(x - u) <= pad
+                   and abs(y - v) <= pad):
+                return False
+    return True
+
+
+def test_a_reward_keeps_a_ring_of_paper_clear_of_every_tone():
+    def sketch(tones: bool):
+        b = SketchBuilder("t", 'paper', Rng("ring"))
+        b.filled(pen.circle(60, 100, 7), when=(('reward', 0),), paper='glint')
+        b.filled(pen.circle(100, 100, 7), when=(('reward', 1),))
+        if tones:
+            b.shade(pen.poly((20, 60), (80, 60), (80, 140), (20, 140)), 'light')
+            b.shade(pen.poly((80, 60), (140, 60), (140, 140), (80, 140)), 'mid')
+        return b.build(DayState(rewards=2))
+
+    for levels in (2, 4):
+        fruit = _ink_of(_printed(sketch(False), levels))
+        full = _printed(sketch(True), levels)
+        assert _ring_clear(fruit, _ink_of(full)), levels
+        # The tones are there, away from the fruit.
+        for box in ((25, 65, 45, 85), (115, 65, 135, 85)):
+            assert _ink_of(full).crop(tuple(round(v * 1.4) for v in box)).getbbox(), levels
+    # And on the tree, round every fruit, in either palette.
+    tree = _subject('tree')
+    for where, s in _renders(tree, FULL):
+        rewards = dataclasses.replace(s, marks=tuple(m for m in s.marks if m.reward is not None))
+        tones = dataclasses.replace(s, marks=tuple(
+            m for m in s.marks if m.role == 'shade' or m.reward is not None))
+        for levels in (2, 4):
+            fruit = _ink_of(_printed(rewards, levels))
+            assert _ring_clear(fruit, _ink_of(_printed(tones, levels))), (where, levels)
+
+
+def test_the_scenes_fine_pen_keeps_clear_of_every_reward():
+    """The keep-out round a reward clips the scene's fine pen as it does the
+    tones, so a crown's cups never fuse with a fruit."""
+    tree = _subject('tree')
+    for where, s in _renders(tree, FULL):
+        rewards = dataclasses.replace(s, marks=tuple(m for m in s.marks if m.reward is not None))
+        fine = dataclasses.replace(s, marks=tuple(
+            m for m in s.marks if m.reward is not None or (m.role == 'line' and m.weight == 'fine')))
+        assert len(fine.marks) > len(rewards.marks), where
+        for levels in (2, 4):
+            fruit = _ink_of(_printed(rewards, levels))
+            assert _ring_clear(fruit, _ink_of(_printed(fine, levels)), px=REWARD_RING_PX), \
+                (where, levels)
+
+
+def test_in_four_grey_a_glinted_reward_is_ink_with_its_glint():
+    sketch = desk_drawing(DAY, 'desk-salt', FULL, subject_id='tree')
+    img = paper_image(sketch, DESK_PX, levels=4)
+    ppu = DESK_PX / sketch.view_box[2]
+    fruit = [m for m in sketch.marks if m.role == 'accent' and m.reward is not None]
+    assert len(fruit) == 12 and all(m.paper == 'glint' for m in fruit)
+    for m in fruit:
+        pts = polyline(m.frames[0], steps=8)[0]
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        r = min(max(xs) - min(xs), max(ys) - min(ys)) / 2
+        glint = img.getpixel((int((cx - 0.38 * r) * ppu), int((cy - 0.38 * r) * ppu)))
+        body = img.getpixel((round((cx + 0.3 * r) * ppu), round((cy + 0.3 * r) * ppu)))
+        assert (glint, body) == (LEVEL_PAPER, LEVEL_INK), m.part
+    # The pot stays the dark level, under the fruit.
+    assert img.histogram()[LEVEL_DARK]
+
+
+def test_the_trees_paper_crown_has_no_echo():
+    """In ink the echo's upturned hook, the fruit and the scallops made the
+    crown a face. The light and dark crowns keep it."""
+    tree = _subject('tree')
+    for where, sketch in _renders(tree, FULL):
+        assert not any(m.part == 'echo' for m in sketch.marks), where
+    light = tree.render(FULL, 'light', Rng('echo'))
+    assert any(m.part == 'echo' for m in light.marks)
+
+
+def test_the_desks_notes_are_light_with_a_solid_pin_and_tilt_in_turn():
+    def tilt(pts) -> float:
+        """The card's tilt in degrees: its top edge's, the first two points
+        (the others meet the dog-ear)."""
+        (x0, y0), (x1, y1) = pts[:2]
+        return math.degrees(math.atan2(y1 - y0, x1 - x0))
+
+    for where, sketch in _renders(_subject('desk'), FULL):
+        notes = {}
+        for m in sketch.marks:
+            if m.part.startswith('note:'):
+                notes.setdefault(m.reward, []).append(m)
+        assert set(notes) == set(range(12)), where
+        tilts = []
+        for i in range(12):
+            kinds = sorted((m.role, m.paper, m.weight) for m in notes[i])
+            # The card and its outline, two lines of writing, the pin.
+            assert kinds == [('accent', 'light', 'main'), ('line', 'auto', 'fine'),
+                             ('line', 'auto', 'fine'), ('line', 'auto', 'main'),
+                             ('solid', 'auto', 'main')], (where, i)
+            fill = next(m for m in notes[i] if m.role == 'accent')
+            tilts.append(tilt(polyline(fill.frames[0], steps=1)[0]))
+        # 8–15° each, the other way from the last (the jitter moves the top
+        # edge's angle by about 5° at most).
+        assert all(3 < abs(t) < 20 for t in tilts), (where, tilts)
+        assert all(a * b < 0 for a, b in itertools.pairwise(tilts)), (where, tilts)
+
+
+def _ink_only(sketch, keep):
+    """The one-bit ink (255) of the sketch's marks that `keep` keeps."""
+    only = dataclasses.replace(sketch, marks=tuple(m for m in sketch.marks if keep(m)))
+    return _ink_of(one_bit(paper_image(only, DESK_PX)))
+
+
+def test_the_hedge_tone_starts_at_its_line_and_keeps_clear_of_the_tufts():
+    for where, sketch in _renders(_subject('washing-line'), FULL):
+        tone = [m for m in sketch.marks if m.role == 'shade' and m.part == 'hedge']
+        edge = [m for m in sketch.marks if m.role == 'line' and m.part == 'hedge']
+        assert len(tone) == 1 and len(edge) == 1, where
+        tone_x = min(x for x, _ in polyline(tone[0].frames[0], steps=8)[0])
+        edge_x = min(x for path in polyline(edge[0].frames[0], steps=8) for x, _ in path)
+        assert tone_x >= edge_x - 2 * pen.WOBBLE, (where, tone_x, edge_x)
+
+        tufts = _ink_only(sketch, lambda m: m.part.startswith('tuft'))
+        ring = tufts.filter(ImageFilter.MaxFilter(5))           # 2px every way
+        hedge = _ink_only(sketch, lambda m: m.role == 'shade' and m.part == 'hedge')
+        assert not ImageChops.multiply(ring, hedge).getbbox(), where
 
 
 def test_levels_must_be_two_or_four():

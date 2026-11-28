@@ -15,7 +15,8 @@ window, coral; Start sends a moth fluttering by the house; overdue work brings
 a cloud beside the moon, a second a step beyond it at more.
 
 Paper (the desk unit, drawn for ink): the same posts and lines at midday. The
-hedge is a light tone under a leafy top edge in the fine pen; the basket in
+hedge is a light tone under a leafy top edge in the fine pen, from where that
+edge starts past the basket, with paper round the grass tufts; the basket in
 front of it is a mid tone, wicker; the posts are solid. The garments are
 hatched inside their outlines, each with its pegs; with everything done the
 basket is empty and the bird on the post is a solid silhouette.
@@ -25,7 +26,7 @@ from __future__ import annotations
 import math
 from datetime import date
 
-from ..pen import curve, line, loop, poly
+from ..pen import PEN, WOBBLE, curve, line, loop, poly
 from ..rng import Rng
 from ..scene import Sketch, SketchBuilder
 from ..state import Composition, DayState
@@ -236,7 +237,9 @@ HEDGE_TOP = TOPS[1] + SAG + 34.0
 HEDGE_FALL = 10.0
 HEDGE_BUMPS = 7
 POST_W = 2.2              # a solid post's half-width at the foot
-HEDGE_SLIVER = 40.0       # a piece of the hedge's tone smaller than this (square units) is left out
+# How far the hedge's tone keeps from a grass tuft's line: its half pen, 1.5
+# units (2px at the desk's 1.4px a unit) of paper, and both lines' wobble.
+TUFT_CLEAR = PEN / 2 + 1.5 + 2 * WOBBLE
 
 
 def _hedge_height(t: float) -> float:
@@ -264,17 +267,28 @@ def _hedge_top(r: Rng) -> tuple[list, list]:
     return pts, corners
 
 
-def _clip(pts: list, keep) -> list:
-    """The polygon cut to one side of a line (Sutherland-Hodgman): `keep(p)`
-    is how far p is inside, negative outside, and linear in p."""
-    out = []
-    for a, b in zip(pts, pts[1:] + pts[:1]):
-        da, db = keep(a), keep(b)
-        if da >= 0:
-            out.append(a)
-        if (da >= 0) != (db >= 0):
-            t = da / (da - db)
-            out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+def _tone_foot(x_from: float, x_to: float, g: float, tufts: list) -> list:
+    """The hedge tone's foot along `g`, from `x_to` back to `x_from`, notched
+    up round each grass tuft by `TUFT_CLEAR`. Notches closer than that to
+    each other are one notch, and a notch that reaches `x_from` takes the
+    corner with it."""
+    spans: list[list[float]] = []
+    for x in sorted(tufts):
+        left, right = max(x - 3 - TUFT_CLEAR, x_from), min(x + 4.6 + TUFT_CLEAR, x_to)
+        if right <= x_from or left >= x_to:
+            continue
+        if spans and left - spans[-1][1] < TUFT_CLEAR:
+            spans[-1][1] = right
+        else:
+            spans.append([left, right])
+    up = GROUND - 6.4 - TUFT_CLEAR
+    out = [(x_to, g)]
+    for left, right in reversed(spans):
+        out += [(right, g), (right, up), (left, up)]
+        if left > x_from:
+            out.append((left, g))
+    if not spans or spans[0][0] > x_from:
+        out.append((x_from, g))
     return out
 
 
@@ -293,25 +307,21 @@ def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
     noon)."""
     k.sun(b, r.fork('sun-n'), 84, 16, 6.0, when=(k.MIDDAY,))
     top, corners = _hedge_top(r.fork('hedge'))
-    x0, x1 = HEDGE
+    x1 = HEDGE[1]
     g = GROUND - SHADE_INSET
     bx0, bx1 = s['basket']
     bg = GROUND - 0.4
     i = SHADE_INSET
-    # The tone comes to the cusps of the leafy top, so its bumps stay paper,
-    # and the hedge stands behind the basket: its tone goes round it, clear of
-    # the laundry heaped in it.
-    hedge = [(x, min(y + i * 0.6, g)) for x, y in top[::2]] + [(x1, g), (x0, g)]
-    over = bg - 22 - i
-    for piece in (_clip(hedge, lambda p: p[0] - (bx1 + i)),
-                  _clip(_clip(hedge, lambda p: (bx1 + i) - p[0]), lambda p: over - p[1])):
-        area = abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(piece, piece[1:] + piece[:1]))) / 2
-        if area >= HEDGE_SLIVER:
-            b.shade(poly(*piece), 'light', part='hedge')
+    # The hedge stands behind the basket. Its leafy top starts at the first
+    # cusp clear of the basket, and so does its tone, so the tone has no top
+    # edge the fine pen does not draw. The tone comes to the cusps, so the
+    # bumps stay paper, and its foot is notched clear of the grass tufts.
+    j = next(c for c in corners if top[c][0] >= bx1 + k.MIN_GAP)
+    hedge = ([(x, min(y + i * 0.6, g)) for x, y in top[j::2]]
+             + _tone_foot(top[j][0], x1, g, s['tufts']))
+    b.shade(poly(*hedge), 'light', part='hedge')
     b.shade(poly((bx0 + i, bg - 15 + i), (bx1 - i, bg - 15 + i), (bx1 - 3 - i * 0.8, bg - i * 0.6),
                  (bx0 + 3 + i * 0.8, bg - i * 0.6)), 'mid', part='basket')
-    # Its leafy top goes behind the basket: the line starts at the first cusp clear of it.
-    j = next(c for c in corners if top[c][0] >= bx1 + k.MIN_GAP)
     b.line(curve(*top[j:], corners=[c - j for c in corners if c >= j]), part='hedge', weight='fine')
     for x in (LEFT, RIGHT):
         b.solid(_post(x), part='post')

@@ -17,8 +17,11 @@ Paper (the desk unit, drawn for ink): the same desk at midday. The window's
 glass is a light tone, all but the pane the sun is in; the kettle and the mug
 take a light tone on their side away from the window; the desk's front edge is
 a solid band over a drawer in a light tone, with its shadow on the floor. The notes are
-hatched, each with its pin; everything done closes the notebook with a solid
-pencil on it, and the kettle has boiled.
+landscape cards with a dog-ear, paper on the one-bit panel and the light tone
+on the 4-grey one, each with a solid pin on its top edge and two lines of
+writing, tilted left and right in turn, so a row of them never reads as a column
+of ticked boxes; everything done closes the notebook with a solid pencil on it,
+and the kettle has boiled.
 """
 from __future__ import annotations
 
@@ -237,6 +240,10 @@ def _night(b: SketchBuilder, s: dict, r: Rng) -> None:
 
 SHADE_INSET = 3.6         # a tone keeps this far inside the lines round it
 SUN_PANE = 1              # the pane the midday sun is in, left to right, top to bottom
+NOTE_TILT = (8.0, 15.0)   # a note's tilt, in degrees, to the right and to the left in turn
+NOTE_HALF = (7.5, 5.2)    # a note's half-width and half-height: a landscape card
+NOTE_EAR = 3.2            # how much of a note's lower right corner is turned down
+PIN_R = 2.4               # a note's solid pin head, centred just over its top edge
 
 
 def _panes() -> list:
@@ -247,6 +254,29 @@ def _panes() -> list:
             (x0 + i, ym + i, xm - i, y1 - i), (xm + i, ym + i, x1 - i, y1 - i)]
 
 
+def _paper_notes(b: SketchBuilder, s: dict, r: Rng) -> None:
+    """The notes in ink: a card with its lower right corner turned down, filled
+    paper='light', a solid pin on its top edge and two lines of writing, each
+    tilted `NOTE_TILT` the other way from the last."""
+    hw, hh = NOTE_HALF
+    for i, (x, y, _) in enumerate(s['notes']):
+        when = (('reward', i),)
+        part = f'note:{i}'
+        a = math.radians((1 if i % 2 == 0 else -1) * r.uniform(*NOTE_TILT))
+        pts = k.rotate(((x - hw, y - hh), (x + hw, y - hh), (x + hw, y + hh - NOTE_EAR),
+                        (x + hw - NOTE_EAR, y + hh), (x - hw, y + hh)), (x, y), a)
+        b.filled(poly(*pts), when=when, part=part, paper='light')
+        px, py = k.rotate([(x, y - 5.4)], (x, y), a)[0]
+        b.solid(k.ring(px, py, PIN_R, 7), when=when, part=part)
+        # The writing: the second line shorter, clear of the dog-ear. Each end
+        # jitters on its own, so both keep in from the card's edges.
+        for (x0, y0), (x1, y1) in (((x - 4.4, y - 0.9), (x + 4.6, y - 0.9)),
+                                   ((x - 4.4, y + 2.1), (x + 2.4, y + 2.1))):
+            w0, w1 = k.rotate(((x0, y0), (x1, y1)), (x, y), a)
+            b.line(line(w0, w1), when=when, part=part, weight='fine')
+        b.anchor(i, px, py)
+
+
 def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
     """The day at midday, drawn for ink: tone where the room has mass, no
     wash, no boil, no ambient (the desk unit pins the hour to noon)."""
@@ -254,8 +284,8 @@ def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
     for i, (px0, py0, px1, py1) in enumerate(_panes()):
         if i != SUN_PANE:
             b.shade(poly((px0, py0), (px1, py0), (px1, py1), (px0, py1)), 'light', part='window')
-    sun = dict(ray_gap=3.4, ray_len=2.6, rays=5)
-    k.sun(b, r.fork('sun-n'), 60, 27, 3.8, when=(k.MIDDAY,), **sun)
+    # A smaller disc than the day's, the same reach: paper between ring and rays.
+    k.sun(b, r.fork('sun-n'), 60, 27, 3.0, when=(k.MIDDAY,), ray_gap=4.4, ray_len=2.4, rays=5)
     # The kettle and the mug, lit from the window on the left.
     x = s['kettle_x']
     i = SHADE_INSET
@@ -270,7 +300,7 @@ def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
     b.solid(poly((6, TOP + 2.2), (154, TOP + 2.8), (153, TOP + 6.0), (7, TOP + 5.4)), part='desk')
     b.shade(poly((15.6 + i, FLOOR - 7.5), (144.4 - i, FLOOR - 7.0), (144.4 - i, FLOOR - 2.6),
                  (15.6 + i, FLOOR - 3.0)), 'light', part='floor')
-    _notes(b, s)
+    _paper_notes(b, s, r.fork('notes'))
     # Everything done: the book closed, a solid pencil on it, and the kettle
     # has boiled.
     x0, x1 = BOOK

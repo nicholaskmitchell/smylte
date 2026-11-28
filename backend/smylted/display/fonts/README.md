@@ -11,6 +11,24 @@ carries the reasoning behind every weight and axis value:
 | `HankenGrotesk-Regular.ttf` | Hanken Grotesk | `--sans` | `wght 400` |
 | `JetBrainsMono-Medium.ttf` | JetBrains Mono | `--mono` | `wght 500` |
 
+The Rev E desk face (`desk.py`) adds four more instances of two of the same
+families. Field notes has no mono and no italic, and the desk sets nothing under
+18px, so it pins a different slice of the axes:
+
+| file | family | desk role | pinned at |
+| --- | --- | --- | --- |
+| `Newsreader-Medium-opsz9.ttf` | Newsreader | the 18px day numerals outside the month | `wght 500`, `opsz 9` |
+| `Newsreader-Medium-opsz36.ttf` | Newsreader | the date, and headlines of 40px and up | `wght 500`, `opsz 36` |
+| `HankenGrotesk-Medium.ttf` | Hanken Grotesk | labels, the strip, the small 18px text | `wght 500` |
+| `HankenGrotesk-SemiBold.ttf` | Hanken Grotesk | the active tab | `wght 600` |
+
+The desk's 24–38px Newsreader is `Newsreader-Medium.ttf`, the opsz 12 instance
+above. `tests/test_desk_type.py` measures every desk role on these files.
+
+The display renderers set with Pillow's raqm layout, which loads libfribidi at
+run time (Debian and Raspberry Pi OS: `libfribidi0`). Without it the desk face
+falls back to basic layout, with no kerning and tabular figures.
+
 Rebuild them with:
 
 ```bash
@@ -42,7 +60,7 @@ same instance, for the eink palette only); and **JetBrains Mono is one weight
 step above the app's**, because a micro-label read at three metres needs it and
 one read at arm's length does not.
 
-All three are SIL Open Font License 1.1 — `OFL.txt` here, carrying each
+All of them are SIL Open Font License 1.1 — `OFL.txt` here, carrying each
 family's copyright line above the one licence text they share, the same text
 that ships beside the woff2 files. The OFL requires the licence to travel with
 the font, which is why it is copied rather than referenced.

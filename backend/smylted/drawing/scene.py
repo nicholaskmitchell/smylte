@@ -33,7 +33,7 @@ from .rng import Rng
 from .state import MAX_REWARDS, Composition, DayState
 
 Role = Literal['line', 'wash', 'glow', 'accent', 'shade', 'solid']
-PAPERS = ('auto', 'glint')
+PAPERS = ('auto', 'glint', 'light')
 # The paper composition's own: the tones a `shade` takes and the pens a `line` takes.
 TONES = ('light', 'mid')
 WEIGHTS = ('main', 'fine')

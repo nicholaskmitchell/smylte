@@ -63,8 +63,29 @@ alphabet between them — `newsreader-latin` holds ASCII and Latin-1 (so `ü`,
     lose the same glyphs to within one — and it sets about 5% narrower, which a
     month cell spends on letters.
 
-All three are SIL Open Font License 1.1; `fonts/OFL.txt` travels with them, as
-the licence requires.
+**The desk face's four** (`smylted/display/desk.py`, the Rev E desk unit's
+Field notes face on its 800×480 one-bit panel) are more instances of the same
+two families, not new typefaces. Field notes has no mono and no italic, and the
+desk sets nothing under 18px, so it needs a different slice of the axes:
+
+  * Newsreader 500 at **opsz 9**, for the 18px day numerals outside the month
+    (digits only). The caption cut's hairlines are the thickest on the axis,
+    and at 18px opsz 12 breaks 7.9% of glyphs (the strokes of a and s) where
+    the digits at opsz 9 break none.
+  * Newsreader 500 at **opsz 36**, for the date and every headline of 40px and
+    up. Chosen for WIDTH: it sets about 8% narrower than opsz 12 ("Nov 25" at
+    60px is 189px against 205px), which is what lets a German date and a
+    four-line headline fit their columns. Its breakage is within 2% at every
+    size from 40 to 72px, measured the same way as above; the one real break
+    is the g's upper bowl opening at 48–52px, a hairline, accepted.
+  * Hanken Grotesk at **wght 500** and **600**: 400 breaks 21% of glyphs at
+    16–18px, so the desk's smallest sans is 500, and the active tab is 600.
+
+The desk's 24–38px Newsreader is the opsz 12 instance above, unchanged.
+`tests/test_desk_type.py` measures every role on the committed files.
+
+All of them are SIL Open Font License 1.1; `fonts/OFL.txt` travels with them,
+as the licence requires.
 """
 from __future__ import annotations
 
@@ -104,6 +125,21 @@ FACES = (
     ("HankenGrotesk-Regular.ttf", "hanken-grotesk", {"wght": 400}),
     ("Newsreader-Medium.ttf", "newsreader", {"wght": 500, "opsz": OPSZ}),
     ("JetBrainsMono-Medium.ttf", "jetbrains-mono", {"wght": 500}),
+)
+
+# The desk face's optical sizes: the digits-only 18px numerals, and the date and
+# headlines from 40px up. See the module docstring.
+OPSZ_DESK_NUMERALS = 9
+OPSZ_DESK_LARGE = 36
+
+# The desk face's own instances (`smylted/display/desk.py`), built beside the
+# three above by the same pattern. Kept out of `FACES`, which is the legacy
+# renderer's three slots and is read as that by tests/test_displays.py.
+DESK_FACES = (
+    ("Newsreader-Medium-opsz9.ttf", "newsreader", {"wght": 500, "opsz": OPSZ_DESK_NUMERALS}),
+    ("Newsreader-Medium-opsz36.ttf", "newsreader", {"wght": 500, "opsz": OPSZ_DESK_LARGE}),
+    ("HankenGrotesk-Medium.ttf", "hanken-grotesk", {"wght": 500}),
+    ("HankenGrotesk-SemiBold.ttf", "hanken-grotesk", {"wght": 600}),
 )
 
 
@@ -171,7 +207,8 @@ def main() -> None:
     # Checked, not trusted: an out-of-range pin is clamped by the instancer
     # without a word, and a stylesheet naming a different number is the drift
     # this whole script exists to prevent.
-    assert lo <= OPSZ <= hi, f"opsz {OPSZ} is outside Newsreader's axis ({lo:g}–{hi:g})"
+    for opsz in (OPSZ, OPSZ_DESK_NUMERALS, OPSZ_DESK_LARGE):
+        assert lo <= opsz <= hi, f"opsz {opsz} is outside Newsreader's axis ({lo:g}–{hi:g})"
     pinned = css_opsz()
     css_says = "no optical size" if pinned is None else f"opsz {pinned:g}"
     assert pinned == OPSZ, (
@@ -179,10 +216,10 @@ def main() -> None:
         "the page and the bitmap would draw different letterforms")
     print(f"Newsreader opsz axis {lo:g}–{hi:g}, default {default:g}; "
           f"pinned at {OPSZ:g} (display.css agrees)")
-    for name, prefix, axes in FACES:
+    for name, prefix, axes in FACES + DESK_FACES:
         path = build(name, prefix, axes)
         pins = ", ".join(f"{k}={v:g}" for k, v in axes.items())
-        print(f"{name:<26} {pins:<20} {os.path.getsize(path) // 1024} KB")
+        print(f"{name:<30} {pins:<20} {os.path.getsize(path) // 1024} KB")
 
 
 if __name__ == "__main__":

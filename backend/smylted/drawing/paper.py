@@ -3,14 +3,21 @@
 Lines are the pen, in ink. The wash and the glow are dropped, because paper has
 no tones to give them. A coral fill (an `accent` mark) is not solid ink when it
 is large: a fill 8 units or more across becomes a pen hatch at about the
-coral's 40% tone, always inside its ink outline, so a big fill (a note, a
-garment) never turns into a black block. A smaller fill stays solid ink.
+coral's 40% tone, always inside its ink outline, so a big fill (a garment)
+never turns into a black block. A smaller fill stays solid ink.
 
 A round reward marked paper='glint' (a fruit) stays solid at any size, with a
 spot of paper left in it so it reads as round and shiny: the owner's choice
 was "small ones like fruit stay solid with a paper glint", and a disc with a
 glint reads as fruit where a hatched disc reads as a button. Only the light
-compositions are ever printed, so in practice that is the tree's fruit.
+compositions are ever printed, so in practice that is the tree's fruit. A
+fill marked paper='light' (a note) prints as paper inside its ink outline on
+the 1-bit panel and in the light tone on the 4-grey one, at any size, so it
+never reads as a ticked box.
+
+Every reward fill that is showing keeps a ring of paper `REWARD_RING_PX` wide
+round its outline: no tone or shade of the scene is drawn there, nor any of
+the scene's fine pen, so neither a hatch nor a texture runs into a fruit.
 
 There is no boil here: every mark is drawn from its first frame, and the focus
 loop from its first frame while it runs.
@@ -34,11 +41,12 @@ from .checks import polyline
 from .ink import HATCH_FROM, pen_px
 from .scene import Mark, Sketch
 
-__all__ = ["HATCH_FROM", "INK", "LEVELS", "MIN_WIDTH", "PAPER", "SUPERSAMPLE", "one_bit",
-           "paper_image", "pen_px"]
+__all__ = ["HATCH_FROM", "INK", "LEVELS", "MIN_WIDTH", "PAPER", "REWARD_RING_PX", "SUPERSAMPLE",
+           "one_bit", "paper_image", "pen_px"]
 
 MIN_WIDTH = 160            # no drawing on a panel narrower than this (px)
 SUPERSAMPLE = 4
+REWARD_RING_PX = 2         # paper round a reward's outline, clear of every tone (px)
 
 PAPER = ink.LEVEL_PAPER
 INK = ink.LEVEL_INK
@@ -46,6 +54,7 @@ LEVELS = (2, 4)
 
 _STEPS = 8
 _SMALL_REWARD = 16.0
+_FILL_INSET = 0.5          # `SketchBuilder.filled` draws a fill this far inside its outline
 
 
 def one_bit(img: Image.Image) -> Image.Image:
@@ -61,12 +70,12 @@ def _marks(sketch: Sketch) -> list[Mark]:
 
 
 def _hatch(canvas: Image.Image, poly: list[tuple[float, float]], pen: int, *, width: int,
-           pitch: int) -> None:
+           pitch: int, keep_out: Image.Image | None = None) -> None:
     """Fill the polygon with paper and strokes `width` wide (supersampled
     pixels) every `pitch` device pixels, at 45 degrees, lower-left to
     upper-right (direction (1, -1) in image coordinates). The highlighter
     elsewhere uses the opposite diagonal. Whatever was under the polygon is
-    covered."""
+    covered, but for where `keep_out` is set."""
     S = SUPERSAMPLE
     xs = [p[0] for p in poly]
     ys = [p[1] for p in poly]
@@ -78,6 +87,8 @@ def _hatch(canvas: Image.Image, poly: list[tuple[float, float]], pen: int, *, wi
     size = (right - left, bottom - top)
     mask = Image.new('L', size, 0)
     ImageDraw.Draw(mask).polygon([(x - left, y - top) for x, y in poly], fill=255)
+    if keep_out is not None:
+        mask = ImageChops.subtract(mask, keep_out.crop((left, top, right, bottom)))
     layer = Image.new('L', size, PAPER)
     draw = ImageDraw.Draw(layer)
     pitch = pitch * S
@@ -104,6 +115,22 @@ def _clear(canvas: Image.Image, poly: list[tuple[float, float]]) -> None:
     ImageDraw.Draw(canvas).polygon(poly, fill=PAPER)
 
 
+def _keep_out(size: tuple[int, int], polys: list[list[tuple[float, float]]],
+              reach: float) -> Image.Image | None:
+    """255 inside every polygon and within `reach` (supersampled pixels) of
+    it: where the scene's tones stay paper. None when there are none."""
+    if not polys:
+        return None
+    mask = Image.new('L', size, 0)
+    draw = ImageDraw.Draw(mask)
+    for poly in polys:
+        draw.polygon(poly, fill=255)
+        draw.line(poly + poly[:1], fill=255, width=round(2 * reach))
+        for x, y in poly:
+            draw.ellipse((x - reach, y - reach, x + reach, y + reach), fill=255)
+    return mask
+
+
 def _glint(canvas, poly, gx: float, gy: float, radius: float) -> None:
     """Leave a spot of paper inside the fill after the ink has been drawn."""
     left, top = max(0, int(gx - radius)), max(0, int(gy - radius))
@@ -125,10 +152,12 @@ def paper_image(sketch: Sketch, width_px: int, *, levels: int = 2) -> Image.Imag
     round(width_px * h / w) high, or None below MIN_WIDTH.
 
     levels=2, the 1-bit panel: mode 'L', 255 paper and 0 ink, anti-aliased for
-    `one_bit` to threshold; tones and large coral fills are pen hatches.
+    `one_bit` to threshold; tones and large coral fills are pen hatches, and
+    the paper='light' fills paper inside their outlines.
     levels=4, the 4-grey panel: mode 'L' holding exactly the four levels of
-    `ink.py` (255, 0xC0, 0x80, 0): the light tone 0xC0, the mid tone and the
-    coral fills 0x80, lines and solids 0, already thresholded."""
+    `ink.py` (255, 0xC0, 0x80, 0): the light tone and the paper='light' fills
+    0xC0, the mid tone and the other coral fills 0x80, the glinted rewards,
+    lines and solids 0, already thresholded."""
     if levels not in LEVELS:
         raise ValueError(f"levels must be one of {LEVELS}, not {levels!r}")
     if width_px < MIN_WIDTH:
@@ -152,12 +181,18 @@ def paper_image(sketch: Sketch, width_px: int, *, levels: int = 2) -> Image.Imag
     def to_px(p: tuple[float, float]) -> tuple[float, float]:
         return ((p[0] - x0) * k, (p[1] - y0) * k)
 
-    def fill(poly, *, level: int, width: int, pitch: int) -> None:
-        if grey:
+    def fill(poly, *, level: int, width: int, pitch: int, keep_out=None) -> None:
+        if grey and keep_out is not None:
+            mask = Image.new('L', canvas.size, 0)
+            ImageDraw.Draw(mask).polygon(poly, fill=255)
+            mask = ImageChops.subtract(mask, keep_out)
+            tones.paste(level, (0, 0, *canvas.size), mask)
+            canvas.paste(PAPER, (0, 0, *canvas.size), mask)
+        elif grey:
             _flat(tones, poly, level)
             _clear(canvas, poly)
         else:
-            _hatch(canvas, poly, pen, width=width, pitch=pitch)
+            _hatch(canvas, poly, pen, width=width, pitch=pitch, keep_out=keep_out)
 
     def solid(poly, *, level: int) -> None:
         if grey:
@@ -168,7 +203,11 @@ def paper_image(sketch: Sketch, width_px: int, *, levels: int = 2) -> Image.Imag
 
     glints = []
 
-    def paint(marks: list[Mark]) -> None:
+    def paint(marks: list[Mark], keep_out=None) -> None:
+        # The fine pen goes on a plate of its own, so the keep-out can be
+        # cleared from it before its ink joins the canvas; the main pen is not.
+        plate = Image.new('L', canvas.size, PAPER) if keep_out is not None else None
+        fine_draw = ImageDraw.Draw(plate) if plate is not None else draw
         for mark in marks:
             if mark.role != 'shade':
                 continue
@@ -178,7 +217,7 @@ def paper_image(sketch: Sketch, width_px: int, *, levels: int = 2) -> Image.Imag
             tone = ink.TONES[mark.tone]
             width, pitch = ink.tone_px(tone, ppu)
             fill([to_px(p) for p in subpaths[0]], level=ink.TONE_LEVELS[mark.tone],
-                 width=width * S, pitch=pitch)
+                 width=width * S, pitch=pitch, keep_out=keep_out)
 
         small_rewards = set()
         for mark in marks:
@@ -192,10 +231,19 @@ def paper_image(sketch: Sketch, width_px: int, *, levels: int = 2) -> Image.Imag
             bw, bh = max(xs) - min(xs), max(ys) - min(ys)
             poly = [to_px(p) for p in pts]
             fine = mark.reward is not None and max(bw, bh) < _SMALL_REWARD
-            if fine:
+            # A light fill prints paper inside, so a detail in it needs no
+            # thinner pen to keep paper round it.
+            if fine and mark.paper != 'light':
                 small_rewards.add((mark.reward, mark.part))
-            if mark.paper == 'glint' or max(bw, bh) < HATCH_FROM:
-                solid(poly, level=ink.ACCENT_LEVEL)
+            if mark.paper == 'light' and not grey:
+                _clear(canvas, poly)
+            elif mark.paper == 'light':
+                width, pitch = ink.tone_px(ink.LIGHT, ppu)
+                fill(poly, level=ink.LEVEL_LIGHT, width=width * S, pitch=pitch,
+                     keep_out=keep_out)
+            elif mark.paper == 'glint' or max(bw, bh) < HATCH_FROM:
+                glinted = mark.paper == 'glint' and mark.reward is not None
+                solid(poly, level=ink.GLINT_LEVEL if glinted else ink.ACCENT_LEVEL)
                 if mark.paper == 'glint':
                     cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
                     r = min(bw, bh) / 2
@@ -204,7 +252,8 @@ def paper_image(sketch: Sketch, width_px: int, *, levels: int = 2) -> Image.Imag
             else:
                 width, pitch = ink.tone_px(ink.MID, ppu)
                 fill(poly, level=ink.ACCENT_LEVEL,
-                     width=round(width * S * 0.8) if fine else width * S, pitch=pitch)
+                     width=round(width * S * 0.8) if fine else width * S, pitch=pitch,
+                     keep_out=keep_out)
 
         for mark in marks:
             if mark.role != 'solid':
@@ -217,6 +266,7 @@ def paper_image(sketch: Sketch, width_px: int, *, levels: int = 2) -> Image.Imag
             if mark.role != 'line':
                 continue
             d = mark.frames[0]
+            pen_draw = fine_draw if mark.weight == 'fine' else draw
             for path in polyline(d, steps=_STEPS):
                 width = (fine_pen if mark.weight == 'fine' else pen) * S
                 if (mark.reward, mark.part) in small_rewards and not d.endswith(' Z'):
@@ -226,15 +276,29 @@ def paper_image(sketch: Sketch, width_px: int, *, levels: int = 2) -> Image.Imag
                         width = round(width * 2 / 3)
                 pts = [to_px(p) for p in path]
                 if len(pts) > 1:
-                    draw.line(pts, fill=INK, width=width)
+                    pen_draw.line(pts, fill=INK, width=width)
                 half = width / 2
                 # Pillow has neither round caps nor round joins.
                 for x, y in pts:
-                    draw.ellipse((x - half, y - half, x + half, y + half), fill=INK)
+                    pen_draw.ellipse((x - half, y - half, x + half, y + half), fill=INK)
+        if plate is not None:
+            plate.paste(PAPER, (0, 0, *canvas.size), keep_out)
+            canvas.paste(ImageChops.darker(canvas, plate))
 
     marks = _marks(sketch)
+    # The paper round every reward fill showing, its outline's half pen and
+    # `REWARD_RING_PX` out from the fill, which is drawn in from the outline,
+    # and half a pixel more for where the outline's edge falls in a pixel.
+    rewards = []
+    for mark in marks:
+        if mark.role == 'accent' and mark.reward is not None:
+            subpaths = polyline(mark.frames[0], steps=_STEPS)
+            if subpaths and len(subpaths[0]) >= 3:
+                rewards.append([to_px(p) for p in subpaths[0]])
+    keep_out = _keep_out(canvas.size, rewards,
+                         (_FILL_INSET * ppu + pen / 2 + REWARD_RING_PX + 0.5) * S)
     # An earned mark sits over the scene's ink, such as a bow tied to the kite tail.
-    paint([m for m in marks if m.reward is None])
+    paint([m for m in marks if m.reward is None], keep_out)
     paint([m for m in marks if m.reward is not None])
     for location in glints:
         _glint(canvas, *location)
