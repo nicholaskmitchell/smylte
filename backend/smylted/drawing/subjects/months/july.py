@@ -8,7 +8,7 @@ Two gulls fly, and the sun is out.
 Night: the parasol furled, the deck chair folded flat on the sand, a moon low
 over the sea with its glow and its light lying soft on the water, and stars.
 
-A month drawing: still, and the same whatever the day's state (months/_page.py).
+A month drawing: it boils, and is the same whatever the day's state (months/_page.py).
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class July:
     ))
 
     def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
-        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX, still=True)
+        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))

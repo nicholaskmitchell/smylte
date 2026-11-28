@@ -8,7 +8,7 @@ lies under it, and a high sun stands between the crowns.
 Night: the same trees and hammock, the book still on it, a moon with its glow
 between the crowns, stars, and fireflies under the trees.
 
-A month drawing: still, and the same whatever the day's state (months/_page.py).
+A month drawing: it boils, and is the same whatever the day's state (months/_page.py).
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ class June:
     ))
 
     def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
-        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX, still=True)
+        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))

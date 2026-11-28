@@ -9,7 +9,7 @@ Night: the rain has stopped. The umbrella is furled and leans on the boots,
 a moon with its glow stands beside a cloud, and stars come out. The puddle
 keeps its wash.
 
-A month drawing: still, and the same whatever the day's state.
+A month drawing: it boils, and is the same whatever the day's state.
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ class March:
     ))
 
     def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
-        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX, still=True)
+        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s)

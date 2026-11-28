@@ -8,7 +8,7 @@ ground at the right, and snow lies about in patches under a small sun.
 Night: the robin tucked into itself on the same post, rounder, its head down;
 the snowdrops closed; a moon with its glow, and stars clear of the shrub.
 
-A month drawing: still, and the same whatever the day's state (months/_page.py).
+A month drawing: it boils, and is the same whatever the day's state (months/_page.py).
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ class February:
     ))
 
     def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
-        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX, still=True)
+        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))

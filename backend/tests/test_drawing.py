@@ -1335,8 +1335,8 @@ def test_the_night_is_its_own_picture(subject):
 
 
 # ── the month drawings ──────────────────────────────────────────────────────
-# The Calendar's page top (subjects/months/_page.py): still and stateless like a
-# view's drawing, landscape, and held to every geometry rule of the roster, on
+# The Calendar's page top (subjects/months/_page.py): boiling like Today's and
+# stateless, landscape, and held to every geometry rule of the roster, on
 # the seeds the route uses.
 _MONTH_SALTS = ('contract-salt', 'second-salt', 'a', 'b', 'c', 'd')
 _MONTH_FULL = _DayState(progress=1, rewards=12, focus_active=True, all_done=True, overdue=3, hour=21)
@@ -1358,21 +1358,28 @@ def test_every_month_has_its_drawing():
 
 
 @pytest.mark.parametrize("month, subject", _month_params())
-def test_a_month_drawing_is_still_landscape_and_small(month, subject):
+def test_a_month_drawing_boils_and_is_landscape_and_small(month, subject):
     for theme in ('light', 'dark'):
         for (salt, sketch), (_, full) in zip(_month_renders(month, subject, theme),
                                              _month_renders(month, subject, theme, _MONTH_FULL)):
             where = f"{subject.id} {theme} {salt}"
             assert tuple(sketch.view_box) == (0, 0, 200, 110), where
             assert sketch.ambient is None, f"{where}: a month drawing has no loop"
+            by_id = {m.id: m for m in sketch.marks}
             for m in sketch.marks:
-                assert len(m.frames) == 1, f"{where}: {m.id} ({m.part}) boils"
+                # The outline of a coral fill (b.filled) holds one frame, as in
+                # Today's drawing: it is a line mark straight after its accent.
+                before = by_id.get(f"m{int(m.id[1:]) - 1}")
+                outline = (m.role == 'line' and before is not None and before.role == 'accent'
+                           and before.part == m.part)
+                want = 1 if m.role != 'line' or outline else 3
+                assert len(m.frames) == want, f"{where}: {m.id} ({m.part}) has {len(m.frames)} frames"
                 assert not m.when and m.reward is None, f"{where}: {m.id} ({m.part}) is conditional"
             assert full.to_json() == sketch.to_json(), f"{where}: it depends on the day's state"
             assert 'accent' in {m.role for m in sketch.marks}, f"{where}: no coral note"
             size = len(json.dumps(sketch.to_json(), separators=(',', ':')))
-            assert size <= 24000, f"{where}: {size} bytes"
-            assert sum(len(m.frames) for m in sketch.marks) <= 200, where
+            assert size <= 48000, f"{where}: {size} bytes"
+            assert sum(len(m.frames) for m in sketch.marks) <= 260, where
 
 
 @pytest.mark.parametrize("month, subject", _month_params())

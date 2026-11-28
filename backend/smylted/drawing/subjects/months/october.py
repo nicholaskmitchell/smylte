@@ -7,7 +7,7 @@ Night: the same pumpkins, bale and barrow by a lantern hung on a post, its
 warm glow the light; a thin moon and stars. The leaves have come down and lie
 on the ground.
 
-A month drawing: still, and the same whatever the day's state (months/_page.py).
+A month drawing: it boils, and is the same whatever the day's state (months/_page.py).
 No faces: they are pumpkins, not lanterns.
 """
 from __future__ import annotations
@@ -53,7 +53,7 @@ class October:
     ))
 
     def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
-        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX, still=True)
+        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))

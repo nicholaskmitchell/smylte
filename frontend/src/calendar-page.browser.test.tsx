@@ -9,6 +9,7 @@
 import { StrictMode, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { cdp, server } from 'vitest/browser'
 import { CalendarView, measureCells } from './components/CalendarView'
 import type { CalendarFit } from './calendar'
 import { DataProvider } from './data'
@@ -24,6 +25,9 @@ vi.mock('./api', async (importOriginal) => {
   return { ...mod, api: mocked, subscribe: vi.fn(() => () => {}) }
 })
 const m = vi.mocked(api)
+const chromium = server.browser === 'chromium'
+/** The CDP session, typed for the one call this file makes. */
+const devtools = () => cdp() as unknown as { send(method: string, params?: object): Promise<unknown> }
 
 const cal: List = {
   id: 'c1', href: '/c1/', name: 'Work', is_task_list: false, is_calendar: true,
@@ -46,9 +50,10 @@ beforeEach(() => {
   m.tasks.mockResolvedValue([])
   m.drawing.mockResolvedValue(undefined)
 })
-afterEach(() => {
+afterEach(async () => {
   root?.unmount(); host?.remove(); root = null; host = null
   applyDesign(document.documentElement, null)
+  if (chromium) await devtools().send('Emulation.setEmulatedMedia', { features: [] })
 })
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -303,17 +308,21 @@ describe('events in pen and marker', () => {
 
 describe('the page\'s top', () => {
   const rect = (e: Element) => e.getBoundingClientRect()
-  // The month's drawing, still, named by the month's first day as the server
-  // names it.
-  const monthDrawing = (day: string) => ({
+  // The month's drawing, named by the month's first day as the server names it.
+  // The layout tests draw it with one frame a mark (so nothing boils under
+  // them); `boils` keeps the line marks' three frames, as the server sends them.
+  const monthDrawing = (day: string, boils = false) => ({
     ...fixture, view: 'month', day, subject: 'month-test', viewBox: [0, 0, 200, 110], ambient: null,
     marks: (fixture.marks as { reward: number | null; when: unknown[]; frames: string[] }[])
       .filter((mk) => mk.reward === null && mk.when.length === 0)
-      .map((mk) => ({ ...mk, frames: mk.frames.slice(0, 1) })),
+      .map((mk) => (boils ? mk : { ...mk, frames: mk.frames.slice(0, 1) })),
   })
-  beforeEach(() => {
+  const firstOfThisMonth = () => {
     const now = new Date()
-    m.drawing.mockResolvedValue(monthDrawing(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`))
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
+  }
+  beforeEach(() => {
+    m.drawing.mockResolvedValue(monthDrawing(firstOfThisMonth()))
   })
   /** Wait, for at most a second, until the month's drawing is drawn. */
   async function drawn() {
@@ -391,5 +400,28 @@ describe('the page\'s top', () => {
     } finally {
       document.documentElement.style.removeProperty('--fs-scale')
     }
+  })
+
+  it('boils the month\'s drawing, and holds frame one under reduced motion', async () => {
+    m.drawing.mockResolvedValue(monthDrawing(firstOfThisMonth(), true))
+    await mountAt(1440, 900)
+    await drawn()
+    const svg = document.querySelector('.cal-drawing svg.day-drawing')!
+    expect(svg.querySelectorAll('g.dm-line path.boil').length, 'the month has boiling lines').toBeGreaterThan(0)
+    const seen = new Set<string>()
+    const end = performance.now() + 400
+    while (performance.now() < end) {
+      seen.add(svg.getAttribute('data-frame') ?? '')
+      await new Promise(requestAnimationFrame)
+    }
+    seen.delete('')
+    expect(seen.size, `data-frame only ever read ${[...seen].join(', ')}`).toBeGreaterThan(1)
+    if (!chromium) return
+    // Reduced motion: the clock stops, the attribute goes, and frame one shows.
+    await devtools().send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    await frames(5)
+    expect(svg.hasAttribute('data-frame'), 'the clock runs').toBe(false)
+    const [f1, f2, f3] = [...svg.querySelector('g.dm-line')!.querySelectorAll('path')].map((p) => getComputedStyle(p).visibility)
+    expect([f1, f2, f3]).toEqual(['visible', 'hidden', 'hidden'])
   })
 })

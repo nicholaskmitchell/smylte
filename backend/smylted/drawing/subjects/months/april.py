@@ -10,7 +10,7 @@ Night: the same tree and bench, the lantern lit in the tree with its glow, a
 moon high in the right with its glow, and stars clear of the branches. No
 petals fall.
 
-A month drawing: still, and the same whatever the day's state.
+A month drawing: it boils, and is the same whatever the day's state.
 """
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ class April:
     ))
 
     def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
-        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX, still=True)
+        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))

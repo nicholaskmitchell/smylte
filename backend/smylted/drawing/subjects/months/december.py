@@ -9,7 +9,7 @@ against the wall, and a few snowflakes fall in the sky at the left.
 Night: the same cottage with the lantern lit and the door's window glowing,
 and stars over the left where the snow fell. The snow has stopped.
 
-A month drawing: still, and the same whatever the day's state (months/_page.py).
+A month drawing: it boils, and is the same whatever the day's state (months/_page.py).
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ class December:
     ))
 
     def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
-        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX, still=True)
+        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))

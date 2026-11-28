@@ -199,7 +199,8 @@ export function sanitizeDrawing(raw: unknown): DrawingPayload | null {
 const KEY = 'smylte-cache:drawing'
 
 /** The mirror's key. A view's drawing is one per theme; the month's are one
- *  per month of the year as well (twelve a theme at most, about 10 KB each),
+ *  per month of the year as well (twelve a theme at most, up to about 40 KB
+ *  each),
  *  so paging between months paints each at once after its first visit. */
 function keyFor(view: string, theme: string, day: string | null): string | null {
   const user = lastCacheUser()

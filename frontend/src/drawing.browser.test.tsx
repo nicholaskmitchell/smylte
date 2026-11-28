@@ -122,7 +122,7 @@ describe('motion', () => {
     expect(getComputedStyle(reward).scale).toBe('1')
   })
 
-  it("runs no clock for a still drawing (a view's, the month's)", async () => {
+  it("runs no clock for a still drawing (a view's)", async () => {
     const still = { ...drawing, ambient: null, marks: drawing.marks.map((m) => ({ ...m, frames: m.frames.slice(0, 1) })) }
     const el = host()
     flushSync(() => createRoot(el).render(<DayDrawing drawing={still} state={state({})} />))

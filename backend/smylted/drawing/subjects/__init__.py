@@ -50,7 +50,7 @@ VIEW_DRAWINGS: dict[str, DayDrawing] = {
     'settings': Radio(),
 }
 
-# The Calendar's page top under Field notes: one still drawing per month of the
+# The Calendar's page top under Field notes: one boiling drawing per month of the
 # year (1-12), northern seasons, landscape (months/_page.py). Served as view 'month'.
 MONTH_DRAWINGS: dict[int, DayDrawing] = {
     1: January(),

@@ -7,7 +7,7 @@ coral tulips; bees about the hive; a sun.
 Night: the hive quiet, the bees gone in; the tulips closed into narrow buds;
 a moon with its glow, stars, and a few fireflies over the meadow.
 
-A month drawing: still, and the same whatever the day's state.
+A month drawing: it boils, and is the same whatever the day's state.
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ class May:
     ))
 
     def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
-        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX, still=True)
+        b = SketchBuilder(self.id, theme, rng, view_box=VIEW_BOX)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))

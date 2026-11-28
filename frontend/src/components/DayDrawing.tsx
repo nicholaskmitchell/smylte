@@ -12,8 +12,9 @@
 // the 2ms budget on slow hardware too.
 //
 // The line boil (three frames at 8fps, the one thing on screen that moves at
-// rest) and the focus loop at 6fps are stepped by one clock per drawing, here:
-// it writes the frame on the svg and fieldnotes.css shows that frame's paths.
+// rest: Today's drawing, and the Calendar's month drawing too) and the focus
+// loop at 6fps are stepped by one clock per drawing, here: it writes the frame
+// on the svg and fieldnotes.css shows that frame's paths.
 // One clock rather than an animation on every path, because per-path
 // animations left an instant at each frame change with no frame showing, and a
 // repaint there drew the picture blank. The clock does not run under reduced
@@ -96,8 +97,7 @@ export const DayDrawing = memo(function DayDrawing({ drawing, state, className =
 }) {
   const ref = useRef<SVGSVGElement>(null)
   // A drawing with nothing to step (every line one still frame and no focus
-  // loop: a view's drawing, the month's) runs no clock at all. The month's sits
-  // on the Calendar all day.
+  // loop: a view's drawing) runs no clock at all.
   const boils = useMemo(() => !!drawing.ambient
     || drawing.marks.some((m) => m.role === 'line' && m.frames.length === 3), [drawing])
 
