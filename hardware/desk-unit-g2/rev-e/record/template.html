@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smylte desk unit G2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..600&family=Hanken+Grotesk:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* N.K.M. system, light editorial surface. One column of record; the model sits
+   on a paper band at the top, everything read stays square and ruled below it. */
+:root {
+  color-scheme: light;
+  --bg: #FAFAF7;
+  --bg-elev: #FFFFFF;
+  --paper: #F4F1E8;
+  --fg: #0E0E0C;
+  --fg-muted: rgba(14, 14, 12, 0.62);
+  --fg-faint: rgba(14, 14, 12, 0.58);
+  --rule: rgba(14, 14, 12, 0.14);
+  --rule-faint: rgba(14, 14, 12, 0.08);
+  --scroll-edge: rgba(14, 14, 12, 0.16);
+  --accent: oklch(0.56 0.19 42);
+  --highlight: #F7E9C9;
+  --serif: "Newsreader", Georgia, "Times New Roman", serif;
+  --sans: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --r-xs: 4px; --r-sm: 8px; --r-md: 12px; --r-lg: 18px; --r-pill: 999px; --r-dot: 2px;
+  --ring: 0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent);
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur-fast: 0.12s; --dur: 0.2s; --dur-slow: 0.32s;
+  --press-scale: 0.98;
+  --control-h: 38px;
+}
+@media (prefers-reduced-motion: reduce) { :root { --press-scale: 1; --dur-slow: 0.01s; } }
+@media (pointer: coarse) { :root { --control-h: 44px; } }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 400 18px/1.58 var(--serif); font-optical-sizing: auto; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 500; margin: 0; text-wrap: balance; }
+p { margin: 0 0 1em; text-wrap: pretty; }
+a { color: inherit; text-decoration: none; border-bottom: 1px solid var(--rule); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, .mono { font-family: var(--mono); font-size: 0.86em; }
+
+.page { max-width: 1040px; margin: 0 auto; padding: 36px 20px 72px; display: flex; flex-direction: column; gap: 56px; }
+.ital { font-style: italic; color: var(--fg-muted); }
+.punc { color: var(--accent); }
+.eyebrow, .cap { font-family: var(--mono); font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--fg-faint); }
+
+.lead { display: flex; flex-direction: column; gap: 18px; }
+.lead h1 { font-size: clamp(42px, 4.2vw + 18px, 84px); letter-spacing: -0.02em; line-height: 1.04; }
+.dek { font-style: italic; font-size: clamp(20px, 0.6vw + 17px, 25px); line-height: 1.35; color: var(--fg-muted); max-width: 34em; }
+.byline { font-family: var(--mono); font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--fg-muted); display: flex; flex-wrap: wrap; gap: 4px 10px; font-variant-numeric: tabular-nums; }
+.byline .sep { color: var(--fg-faint); }
+
+/* ---------- viewer ---------- */
+.viewer { background: var(--paper); border-radius: var(--r-md); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.stage { position: relative; aspect-ratio: 16 / 10; max-height: 640px; width: 100%; border-radius: var(--r-xs); overflow: hidden; touch-action: none; cursor: grab; }
+.stage.dragging { cursor: grabbing; }
+@media (max-width: 640px) { .stage { aspect-ratio: 1 / 1.08; } .stage .rev { display: none; } .labels span { font-size: 10px; padding: 1px 5px; } }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.stage .hint { position: absolute; left: 12px; bottom: 10px; pointer-events: none; }
+.stage .rev { position: absolute; right: 12px; bottom: 10px; pointer-events: none; }
+.labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.labels span { position: absolute; left: 0; top: 0; white-space: nowrap; font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg); background: color-mix(in oklch, var(--bg-elev) 86%, transparent); padding: 2px 7px 2px 6px; border-radius: var(--r-xs); border-left: 2px solid var(--accent); opacity: 0; will-change: transform, opacity; }
+.fallback { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; text-align: center; font: 400 15px/1.4 var(--sans); color: var(--fg-muted); }
+
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 6px 6px 2px; }
+.seg { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 3px; background: var(--bg); border-radius: var(--r-sm); min-width: 232px; }
+.seg::before { content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 2); background: var(--bg-elev); border-radius: var(--r-xs); transform: translateX(calc(100% * var(--i, 0))); transition: transform var(--dur-slow) var(--ease-in-out); }
+.seg > button { position: relative; font: 500 14px/1.2 var(--sans); min-height: calc(var(--control-h) - 6px); padding: 7px 14px; border: 0; background: none; color: var(--fg-muted); cursor: pointer; border-radius: var(--r-xs); transition: color var(--dur-fast) var(--ease); }
+.seg > button[aria-pressed="true"] { color: var(--fg); }
+.switchrow { display: inline-flex; align-items: center; gap: 10px; font: 500 14px/1.2 var(--sans); color: var(--fg); min-height: var(--control-h); cursor: pointer; }
+.switch { appearance: none; -webkit-appearance: none; width: 36px; height: 22px; margin: 0; border-radius: var(--r-sm); background: var(--rule); position: relative; cursor: pointer; transition: background var(--dur) var(--ease); flex: none; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: var(--r-xs); background: var(--bg-elev); transition: transform var(--dur-slow) var(--ease-in-out); }
+.switch:checked { background: var(--fg); }
+.switch:checked::after { transform: translateX(14px); }
+.btn { font: 500 14px/1.2 var(--sans); min-height: var(--control-h); padding: 10px 16px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--fg); cursor: pointer; transition: background var(--dur) var(--ease), transform var(--dur) var(--ease); }
+.btn:active { transform: scale(var(--press-scale)); }
+.spacer { flex: 1; }
+.ways { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 6px 8px; }
+.ways .k { font: 400 14px/1.2 var(--sans); color: var(--fg-muted); margin-right: 6px; }
+.pill { font: 500 13px/1.2 var(--sans); padding: 8px 12px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--fg-muted); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; transition: background var(--dur) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur) var(--ease); }
+.pill:active { transform: scale(var(--press-scale)); }
+.pill[aria-pressed="true"] { background: var(--bg-elev); color: var(--fg); }
+.sw { display: inline-grid; grid-template-columns: 9px 5px; width: 14px; height: 14px; border-radius: var(--r-dot); overflow: hidden; flex: none; }
+.litnote { margin: 0; padding: 0 6px 8px; line-height: 1.5; }
+.waynote { font: 400 14px/1.45 var(--sans); color: var(--fg-muted); padding: 0 6px 8px; margin: 0; max-width: 62em; }
+@media (hover: hover) {
+  .btn:hover, .pill:hover { background: var(--bg-elev); color: var(--fg); }
+  a:hover { color: var(--accent); border-color: var(--accent); }
+}
+
+/* ---------- record ---------- */
+section.rec { display: flex; flex-direction: column; gap: 22px; }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; flex-wrap: wrap; border-top: 1px solid var(--rule); padding-top: 18px; }
+.section-head h2 { font-size: clamp(28px, 1.4vw + 20px, 38px); letter-spacing: -0.014em; line-height: 1.12; }
+.section-head .right { font-family: var(--mono); font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--fg-faint); white-space: nowrap; }
+.prose { max-width: 36em; }
+.prose p:last-child { margin-bottom: 0; }
+
+.ledger { list-style: none; margin: 0; padding: 0; }
+.ledger > li { display: grid; grid-template-columns: 150px 1fr; gap: 6px 22px; padding: 14px 0; border-top: 1px solid var(--rule-faint); }
+.ledger > li:last-child { border-bottom: 1px solid var(--rule-faint); }
+.ledger .key { font-family: var(--mono); font-size: 13px; color: var(--fg-muted); font-variant-numeric: tabular-nums; padding-top: 4px; }
+.ledger .key b { font-weight: 500; color: var(--accent); }
+.ledger .name { font-style: italic; }
+.ledger .val { max-width: 36em; }
+.ledger .val small { display: block; font: 400 14px/1.45 var(--sans); color: var(--fg-muted); margin-top: 4px; }
+@media (max-width: 560px) { .ledger > li { grid-template-columns: 1fr; } .ledger .key { padding-top: 0; } }
+
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+@media (max-width: 760px) { .cards { grid-template-columns: 1fr; } }
+.card { background: var(--bg-elev); border: 1px solid var(--rule-faint); border-radius: var(--r-md); padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+.card .num { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+.card h3 { font-size: 24px; letter-spacing: -0.01em; line-height: 1.12; }
+.card p { font-size: 16.5px; line-height: 1.5; margin: 0; flex: 1; }
+.card .foot { font-family: var(--mono); font-size: 12px; color: var(--fg-muted); font-variant-numeric: tabular-nums; border-top: 1px solid var(--rule-faint); padding-top: 12px; display: grid; gap: 2px; }
+
+.tablewrap {
+  overflow-x: auto;
+  /* scroll shadows: the two local gradients hide the two scroll shadows at their own edge of the content */
+  background:
+    linear-gradient(to right, var(--bg), transparent) left center / 24px 100% no-repeat local,
+    linear-gradient(to left, var(--bg), transparent) right center / 24px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--scroll-edge), transparent) left center / 12px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-edge), transparent) right center / 12px 100% no-repeat scroll;
+}
+table { border-collapse: collapse; width: 100%; min-width: 560px; max-width: 640px; font: 400 15px/1.4 var(--sans); font-variant-numeric: tabular-nums; }
+th { text-align: left; font: 400 12px/1.3 var(--mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--fg-faint); padding: 0 16px 8px 0; border-bottom: 1px solid var(--rule); }
+th, td.m, td:first-child { white-space: nowrap; }
+td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--rule-faint); }
+td.m { font-family: var(--mono); font-size: 13px; }
+.u { text-transform: none; }
+
+.end { display: flex; align-items: center; gap: 12px; font-family: var(--mono); font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--fg-faint); }
+.end::before { content: ""; width: 12px; height: 12px; background: var(--fg); flex: none; }
+.end::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+</style>
+</head>
+<body>
+<main class="page">
+
+  <header class="lead">
+    <div class="eyebrow">§ Hardware · Smylte · Enclosure record</div>
+    <h1>Desk unit, <span class="ital">second generation</span><span class="punc">.</span></h1>
+    <div class="dek">A short wedge, its face 20° off vertical, around the same 7.5-inch e-paper panel and a Raspberry Pi 5 that drives it and hosts the server. This revision makes it compact, fits every part in a 175 mm cube and needs no solder.</div>
+    <div class="byline">
+      <span>Rev <span id="m-rev">E</span></span><span class="sep">·</span>
+      <span>Nov 28 · 2026</span><span class="sep">·</span>
+      <span><span id="m-dims">{{BYLINE_DIMS}}</span> <span class="u">mm</span></span><span class="sep">·</span>
+      <span>{{PRINTED_COUNT}} printed parts</span><span class="sep">·</span>
+      <span>{{SCREW_COUNT}} screws</span><span class="sep">·</span>
+      <span>1 key</span>
+    </div>
+  </header>
+
+  <section class="viewer" aria-label="3D model">
+    <div class="stage" id="stage">
+      <canvas id="gl" aria-label="Interactive 3D model of the enclosure"></canvas>
+      <div class="labels" id="labels"></div>
+      <div class="cap hint" id="hint">Drag to turn · pinch to zoom</div>
+      <div class="cap rev">Rev E</div>
+      <div class="fallback" id="fallback">The model could not be drawn in this browser. The record below still applies.</div>
+    </div>
+    <div class="controls">
+      <div class="seg" id="seg" style="--i:0" role="group" aria-label="Assembly state">
+        <button type="button" id="b-asm" aria-pressed="true">Assembled</button>
+        <button type="button" id="b-exp" aria-pressed="false">Exploded</button>
+      </div>
+      <label class="switchrow" for="xray"><input class="switch" type="checkbox" id="xray">See through the shell</label>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="reset">Reset view</button>
+    </div>
+    <div class="ways" id="ways" role="group" aria-label="Colourway"><span class="k">Colour</span></div>
+    <p class="waynote" id="waynote" aria-live="polite"></p>
+    <p class="cap litnote">The viewer lights the model, so the coral can read lighter on a lit face. The colours named in § IV are the targets.</p>
+  </section>
+
+  <section class="rec">
+    <div class="section-head">
+      <h2>What changed. <span class="ital">Since Rev D.</span></h2>
+      <div class="right">§ Rev E — Changes</div>
+    </div>
+    <ul class="ledger">
+      <li><span class="key">Form</span><span class="val">A short wedge. The face leans back 20° from vertical, where Rev D's leaned back 35°. The unit is {{W}} mm wide, {{D}} mm deep and {{H}} mm tall from the desk, against Rev D's 180, 89.2 and 116.6. The footprint is 28% smaller, 115 cm² against 161. Under the monitor, with its 197 mm clearance, it leaves 76.8 mm.<small>Rev D's byline left out its 2.5 mm feet. Rev E's height includes its 3.5 mm feet. The key cap adds 5.3 mm on the right, so the unit is {{W_KEY}} mm across with it.</small></span></li>
+      <li><span class="key">Inside</span><span class="val">The Pi 5 now stands upright behind the panel, its components facing the rear plate, on four 19.5 mm standoffs. The driver board lies face down on the back of the backer. The panel's own tail folds back once and plugs straight into it, so there is no adapter and no white cable. A 150 mm lead runs from the driver board to nine pins on the Pi's header.<small>Rear to front: plate 2.0, the hot channel 19.5, the Pi 1.6, 2.0 for its underside, a {{COLD_GAP}} mm cold gap, then backer, foam and panel.</small></span></li>
+      <li><span class="key">Closure</span><span class="val">Rev D lowered the shell over the chassis and closed it with two M3 screws from below. Its backer took four M2.5 screws, and a clamp bar held the cable. Rev E closes with a rear plate and four M3 × 6 screws from behind, into heat-set inserts. The backer has no screws: two lips at the chin and two posts on the rear plate hold it. Twelve screws become {{SCREW_WORD}}.</span></li>
+      <li><span class="key">Bezels</span><span class="val">Side bezels are {{BEZEL_SIDE}} mm, the top <span id="m-top">{{BEZEL_TOP}}</span> and the chin <span id="m-chin">{{BEZEL_CHIN}}</span>, against Rev D's 7.8, 7.8 and 22.5. The walls are 2.0 mm. The window shows the whole active area with 0.5 mm to spare on each side.</span></li>
+      <li><span class="key">Ports</span><span class="val">Power comes in at the back. The supply plugs into a 90° adapter held in a saddle on the rear plate. One USB 3.0 port comes out at the back through a short panel-mount lead. The HDMI ports are inside and cannot be reached. The microSD card comes out only with the rear plate off.<small>Rev D brought USB-C and both HDMI ports through its rear wall, and the microSD card out through a window in the floor. Leave about 20 mm behind the unit for the supply's plug and cable.</small></span></li>
+      <li><span class="key">Ballast and feet</span><span class="val">Two steel bars, 54 × 20 × 10 mm and about 85 g each, lie in bays in the floor. There are four silicone feet, 12.7 mm across and 3.5 mm tall, for a wooden desk.<small>With the bars the unit weighs about {{MASS_STAND}} g. That is an estimate.</small></span></li>
+      <li><span class="key">Printing</span><span class="val">Every part fits a 175 mm cube, so the whole unit prints on a Bambu Lab A1 mini. The largest part is the shell: {{SHELL_BED_XY}} mm on the bed and {{SHELL_BED_Z}} mm tall, with {{SHELL_SPARE}} mm to spare on each side. It prints in PETG, face down, with no supports and no brim. A fit gauge and three small coupons print first. There are {{PRINTED_WORD}} printed parts where Rev D had four.<small>Up to about {{MASS_UNIT}} g of PETG for the unit, a solid figure; infill makes it less. Rev D's shell was 180 mm wide and its chassis 175.1 mm. Neither fitted a 175 mm cube.</small></span></li>
+      <li><span class="key">Heat</span><span class="val">The Pi's hot side faces the rear plate. A sloped roof on the plate, just above the Pi, turns its warm air out through slots in the back. It is meant to keep the Pi's warm air off the back of the panel. Untested. The panel side has its own cold channel, which leaves through the top. Aluminium foil on the backer spreads what heat still reaches it. There is room for a passive heatsink up to 12.5 mm tall, against 6 mm in Rev D.<small>The effective vent area is {{VENT_HOT}} mm² for the hot channel and {{VENT_COLD}} mm² for the cold. Expected panel rise over the room: 2–5 K idle, 4–8 K under sustained load. Untested. The panel's life is specified to 40 °C, not its 50 °C operating limit.</small></span></li>
+      <li><span class="key">Solder</span><span class="val">There is no solder. Rev D had four joints, two of them on the Pi. Two press-fit pins go into J2 (Adafruit 5938). The key's switch sits in a Choc hot-swap socket (Kailh CPG135001S30), and printed shoes clamp its wires with screws. The driver board's lead plugs onto the header pins.<small>If those fail: the Mill-Max 867-22-002-70-501010 spring contact for J2, and two solder joints on the loose key socket, off the Pi.</small></span></li>
+      <li><span class="key">Key</span><span class="val">It is the same switch, a Kailh Choc v1 Brown, still on the right flank. It moves down to <span id="m-key-z">{{KEY_UP}}</span> mm up and <span id="m-key-rear">{{KEY_REAR}}</span> mm in from the rear, over the middle of the feet, so a press does not twist the unit. The cutout is turned 20° to match the face. The cap stands <span id="m-key-proud">{{KEY_PROUD}}</span> mm proud.<small>With the bars the unit tips at about 11.7 N on the key, and slides at 1 N only if the desk's friction is under 0.19. Estimates.</small></span></li>
+      <li><span class="key">Key software</span><span class="val">Done in software. On Raspberry Pi OS Lite, a logind drop-in, a udev rule and the Smylte panel service reading <code>pwr_button</code> give the behaviour Rev D asked for. A tap steps to the next view. A hold of about 1 s asks “Shut down?”, and a tap confirms. A press while the Pi is halted boots it; the Pi 5's firmware does that with either <code>POWER_OFF_ON_HALT</code> setting.<small>Desktop images are not supported: their labwc runs <code>pwrkey</code> on the key whatever logind says, and the setup script's preflight now refuses a desktop that starts at boot. A long hold still cuts power in hardware. Raspberry Pi gives no duration; about 5 s is reported elsewhere, unmeasured here. None of this has run on hardware yet. § VII lists the tests.</small></span></li>
+      <li><span class="key">Screen</span><span class="val">The desk face is prototyped: the renderer, the type scale, the views, the tab strip, and ink drawings for 3 of the 14 daily-drawing subjects. Its previews are in <code>screen/</code>. The views are Today, Now and Calendar. Newsreader sets the reading text and Hanken Grotesk the controls and labels, with no mono and nothing under 18 px. The rows and the calendar's day numbers take the Item role at 24 px, where 22 px broke 4% of its glyphs in 1-bit. The strip along the foot is 44 px.<small>1-bit ships. 4-grey is previewed only. It needs a panel sold after 24 Oct 2023, and the owner's replacement panel, bought from Waveshare in mid-November 2026, is one, so 4-grey is a real option for him at stop (b). Its four steps have not been seen on the glass yet. Partial refresh is confirmed on that panel. The middle view's label is an open question for the owner: Now or Tasks. The calendar sets a compact clock before each event's title and drops it when the title would get under 48 px; that is a change from the app's own calendar, for the owner at stop (b). The full renderer, the routes and the panel changes follow after stop (b): the windowed strip partial, separate counters for partial and fast refreshes, the full refresh at local midnight, and the 1.5 s coalesce. Until then the page follows 0.5 s after the last tap.</small></span></li>
+      <li><span class="key">Finish</span><span class="val">Coral, #E27B5B, replaces burnt orange on the rear plate and in the enamel of the wordmark's period. A warm dark shell near #272420, the app's dark ground, is added as the recommended one. § IV has the options and what each takes to make.</span></li>
+      <li><span class="key">Carried over</span><span class="val">The panel, the Pi 5, the driver board, the key switch with its <span id="m-key-cut">{{KEY_CUT}}</span> mm cutout and 1.2 mm plate, the wordmark, and the single seam at the back.</span></li>
+    </ul>
+  </section>
+
+  <section class="rec">
+    <div class="section-head">
+      <h2>Five parts and a gauge. <span class="ital">One seam, at the back.</span></h2>
+      <div class="right">§ I — Parts</div>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <div class="num">01</div>
+        <h3>Shell</h3>
+        <p>Face, both flanks, floor and top in one piece, open at the back. Walls 2.0 mm. The panel drops into a pocket with 0.3 mm each side and stands on a ledge rib. Two small lips at the chin, and two posts on the rear plate, hold the backer behind it. The window is {{WIN_FRONT}} mm at the front and bevels at 45° to {{WIN_PANEL}} mm at the panel. The floor carries the intake slots, two ballast bays and four rings for the feet. The top carries {{TOP_SLOTS}} exhaust slots. The right flank carries the key. Four heat-set inserts take the rear plate's screws.</p>
+        <div class="foot"><span id="i-shell-a">{{BED_SHELL}}</span><span>Prints face down, no supports</span></div>
+      </div>
+      <div class="card">
+        <div class="num">02</div>
+        <h3>Rear plate</h3>
+        <p>Closes the back and carries the Pi. Four 19.5 mm standoffs hold the Pi with its components toward the plate. A roof at 48.5° to the plate, 1 mm above the Pi's top edge, turns the warm air out through two bands of slots. A saddle holds the USB-C adapter. A cutout takes the USB-A socket. Two posts press the backer into place. Four M3 screws, into the shell's inserts.</p>
+        <div class="foot"><span id="i-rear_plate-a">{{BED_REAR}}</span><span>Prints outer face down, no supports</span></div>
+      </div>
+      <div class="card">
+        <div class="num">03</div>
+        <h3>Backer</h3>
+        <p>A 2.5 mm plate behind the panel, on eight foam pads. The driver board is taped face down to four pads on its back. Two pockets clear the board's switches, and a window clears its lead's plug. Foil covers the rest of its back.</p>
+        <div class="foot"><span id="i-backer-a">{{BED_BACKER}}</span><span>Prints front face down</span></div>
+      </div>
+      <div class="card">
+        <div class="num">04</div>
+        <h3>Key carrier</h3>
+        <p>A printed stand-in for a keyboard's circuit board: 3.2 mm thick, with the 1.6 mm web the switch's pins expect. The hot-swap socket sits in a pocket in its back. It hangs on the switch pins and is taped to the flank, so the key's force goes into the flank, not into it.</p>
+        <div class="foot"><span id="i-key_carrier-a">{{BED_CARRIER}}</span><span>Prints front face down</span></div>
+      </div>
+      <div class="card">
+        <div class="num">05</div>
+        <h3>Fit gauge and coupons</h3>
+        <p>Printed first, about {{MASS_GAUGE}} g. The frame has the face's window and 45° bevel, and the pocket's four walls, with a tight tab and a loose tab on the right. The coupons are the key cutout with its 1.2 mm plate (P5b), the USB-C window (P5c), and one top-land slot on a 20° wall (P5d).</p>
+        <div class="foot"><span id="i-fit_gauge-a">{{BED_GAUGE}}</span><span>Face band down, textured PEI</span></div>
+      </div>
+      <div class="card">
+        <div class="num">06</div>
+        <h3>Key shoe</h3>
+        <p>A 6 × 5 mm clamp. Its nose presses a stripped wire end onto the socket's tab, and holds the socket in its pocket. One M2 screw and washer each. Two per unit; print four.</p>
+        <div class="foot"><span id="i-key_shoe-a">{{BED_SHOE}}</span><span>Prints plate down, nose up</span></div>
+      </div>
+    </div>
+    <div class="prose">
+      <p>The panel's tail leaves the glass at the chin. It folds back once through 180° around the bottom edges of the panel and backer, and runs 12 mm up the back of the backer into the driver board's socket. The crease runs along the panel's long edge. It never folds toward the front and never twists. That single fold is why the driver board lies face down. The tail's own 24 mm is the whole budget. The board floats on tape wherever the tail puts it; the pads, pockets and window allow 2.5 mm either way.</p>
+      <p>The feet lift the case 3.5 mm. That gap feeds the floor slots.</p>
+    </div>
+  </section>
+
+  <section class="rec">
+    <div class="section-head">
+      <h2>Assembly. <span class="ital">Eleven steps, no solder.</span></h2>
+      <div class="right">§ II — Order of work</div>
+    </div>
+    <ol class="ledger">
+      <li><span class="key"><b>01</b> · Gates</span><span class="val">Print the gauge set and read it (G1), then run gates G0.1–G0.5 (§ VI) before printing anything else. Then print P4 and the P6 shoes, then P3, then P2, with P1 last. Bench-proof the key clamp on a spare switch: continuity, a 5 N tug on each wire, 50 presses.<small>If the clamp fails, make two solder joints on the loose socket, off the Pi.</small></span></li>
+      <li><span class="key"><b>02</b> · Shell</span><span class="val">Press four M3 heat-set inserts into the rear bosses, into the Ø4 × 6.5 holes from the boss face. Stick the four feet into their rings. Tape the two bars into their bays on 1 mm tape, pushed against the stops.</span></li>
+      <li><span class="key"><b>03</b> · Key</span><span class="val">Press the switch into the flank cutout from outside until both clips catch, then fit the cap. Set the socket in P4's pocket. Lay each stripped, twisted wire end (8 mm) in its groove across a tab. Clamp each wire with a shoe, nose down, plus an M2 × 4 and a washer; the shoes also keep the socket in its pocket. Press P4 onto the switch pins from inside while holding the cap from outside, then tape P4 to the flank.<small>Either wire can go on either tab.</small></span></li>
+      <li><span class="key"><b>04</b> · Panel</span><span class="val">Lay the shell face down on a cloth. Lower the panel in, display down, tail toward the toe and out through the 26 mm notch.<small>The tail takes one 180° fold backward, with the crease along the long edge. Never fold it toward the front, never twist it, never S-bend it.</small></span></li>
+      <li><span class="key"><b>05</b> · Backer</span><span class="val">Foil on its back, except over the driver board's zone and the tail's path; never under the driver board, whose parts face the backer. Foam on the front: four 10 × 9 pads on the chin land, and four 10 × 3 strips over the panel's top border (s 118.62–121.62), at x ±30 and ±77. 1 mm double-sided tape on the four board pads.</span></li>
+      <li><span class="key"><b>06</b> · Backer in</span><span class="val">Tilt the backer to slip its bottom edge under the two chin lips, then lower it onto the panel.<small>It has only 0.3 mm of play along the face, so it cannot slide in flat.</small></span></li>
+      <li><span class="key"><b>07</b> · Tail and board</span><span class="val">Rehearse the fold with a 24 mm paper strip. Fold the tail back once around the backer's bottom edge. Hold the board top face down just above the backer, insert the tail, close the latch, and lay the board on its pads wherever it lands. Tape the tail flat near the fold only; its last few mm rise about 1.2 mm to the socket. Plug the GH1.25 plug into the board.<small>The same fold rule as step 04: one fold backward, no twist, no S-bend.</small></span></li>
+      <li><span class="key"><b>08</b> · Pi</span><span class="val">Fit the heatsink. Press two pins into J2 with the board supported, with pliers, at most six pins at a time. Push the nine lead housings onto pins 1, 6, 11, 12, 18, 19, 22, 23 and 24, and the two jumpers' female ends onto J2. Do all of this before mounting: once mounted, the header faces the plate and cannot be reached.<small>From here on, the Pi and then the rear plate are tied to the shell by the 150 mm lead. Do not fit a longer lead: the display's data extension must stay under 20 cm.</small></span></li>
+      <li><span class="key"><b>09</b> · Rear plate</span><span class="val">Lower the Pi onto the standoffs, bending the housing wires into the 1 mm recess. Four M2.5 × 6. Slide the USB-C adapter up into the Pi from below, between the saddle's cheeks; the saddle is open only below y 9.0. Plug the USB-A lead into the upper USB 3.0 port, and mount its socket on the plate with its own two screws.</span></li>
+      <li><span class="key"><b>10</b> · Join</span><span class="val">Hold the plate about 40 mm behind the shell. Join J2 to the key in the right bay: the male pins go into the key pigtail's females. Lay the lead's wires through the roof notch and plug the notch with folded foam, about 14 × 8 mm. Coil the slack on the backer and tape it.</span></li>
+      <li><span class="key"><b>11</b> · Close</span><span class="val">Slide the plate into its rebates. The posts meet the backer with 0.1 mm of preload. Fit four M3 × 6 button heads; they sit just inside the plate's face.</span></li>
+    </ol>
+    <div class="prose">
+      <p>To service it, take out the four screws and draw the rear plate back on its leads, about 35 mm. The driver board's plug sits in line with the Pi. Unplug it blind, at the board, with long tweezers through the left bay. Then part the J2 joint. The microSD card comes out only with the rear plate off. There is no tool-free way in.</p>
+    </div>
+  </section>
+
+  <section class="rec">
+    <div class="section-head">
+      <h2>Printing. <span class="ital">PETG, face down, no supports.</span></h2>
+      <div class="right">§ III — Fabrication</div>
+    </div>
+    <ul class="ledger">
+      <li><span class="key">PETG on an A1 mini</span><span class="val">Every part fits a 175 mm cube, so the unit prints on the A1 mini's 180 mm bed and on anything larger. 0.4 mm nozzle, 0.20 mm layers, 4 walls, 5 top and 5 bottom layers, 25% gyroid; every 2.0 mm wall prints solid. No supports, no brim. Textured PEI for P1 and P5. Centre each part.<small>Up to about {{MASS_UNIT}} g for the unit if printed solid, and up to about {{MASS_ALL}} g with the gauge set and four shoes. No slicer has been run, so the real mass and the print times are unknown.</small></span></li>
+      <li><span class="key">Order</span><span class="val">Print the gauge set first: P5 with P5b, P5c and P5d on one plate. Read it and set the PETG filament's XY shrinkage in Bambu Studio. Then run gates G0.1–G0.5. Then print P4 and the four P6 shoes, then P3, then P2, with P1 last.<small>P3 waits for G0.1 and G0.2, because Fallback F changes the backer. P2 waits for G0.1, G0.4 and G0.5: Fallback F moves its roof notch, and J2 option B adds a holder to it. Test-fit P4's socket sleeves on a spare switch before going on; their handedness is unverified.</small></span></li>
+      <li><span class="key">Bed sizes</span><span class="val">Every STL is oriented for printing, with its lowest point on the bed.<small>Spare is per side on the A1 mini's 180 mm bed. Masses are solid PETG at 1.27 g/cm³.</small></span></li>
+    </ul>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Part</th><th>Bed X × Y × Z <span class="u">mm</span></th><th>Spare X / Y <span class="u">mm</span></th><th><span class="u">cm³</span></th><th><span class="u">g</span></th></tr></thead>
+        <tbody>
+{{BED_TABLE}}
+        </tbody>
+      </table>
+    </div>
+    <ul class="ledger">
+      <li><span class="key">What prints hard</span><span class="val">The lips' 2.0 mm flat underside; droop would use up their 0.1 mm clearance, a risk accepted. The key counterbore's 0.8 mm ledge. Boss cones at 30° above and 25° below. Ballast stop ramps and bay rib tops at 23°. The window bevel at 45°, the PETG limit, proved on the gauge. P2's roof, a 41.5° overhang. Bridges up to 13.7 mm in P1 and 14.6 mm in P2, the longest under the USB-C saddle's front wall.<small>P2 has a 0.6 mm skin where band A's 0.4 mm outer recesses overlap the 1.0 mm header recess. It is three layers and carries no load; accepted.</small></span></li>
+      <li><span class="key">First layer</span><span class="val">Check in the slicer preview that the A1 mini's purge line does not cross P1's first layer. P1 has 24.0 mm free on each side in Y.<small>The face edges carry a 0.4 mm chamfer against elephant's foot. The R 1.0 round between the face and the top land meets the bed at 77.3°, inside the first layer.</small></span></li>
+      <li><span class="key">MJF</span><span class="val">Still the option for a final shell. Dyed MJF defaults to black, so it cannot give the warm dark without paint.</span></li>
+      <li><span class="key">Not PLA</span><span class="val">It softens near 55 °C, and a fanless Pi under load heats the air around it past that.</span></li>
+    </ul>
+  </section>
+
+  <section class="rec">
+    <div class="section-head">
+      <h2>Colour. <span class="ital">Darker than the paper.</span></h2>
+      <div class="right">§ IV — Finish</div>
+    </div>
+    <div class="prose">
+      <p>The white of an e-paper panel is a light warm grey. Put it in a frame lighter than itself and it reads as dirty. Put it in a matte frame that is clearly darker and the same panel reads as paper. That rules the choice more than taste does.</p>
+    </div>
+    <ul class="ledger">
+{{FINISH_ROWS}}
+    </ul>
+    <div class="cap">What it takes to make</div>
+    <ul class="ledger">
+      <li><span class="key">Warm dark</span><span class="val">Dyed MJF defaults to black, so the warm dark means FDM PETG. No PETG with a published maker colour comes within ΔE 4 of #272420. Two of the nearest are Polymaker PETG Army Brown (PB05020, maker hex #1F1813, ΔE 4.5), darker but warm, and Prusament PETG Jet Black (#292B2B, ΔE 4.3), neutral to cool, so it loses the warmth. Fiberon PETG-rCF08 Black (FB04002, #312F2F, ΔE 4.46) is passed over: it is carbon-fibre filled, and neutral.<small>Print a 20 × 20 mm chip of Army Brown and of Jet Black on the textured sheet and choose by eye in the room's light. The other way is a painted shell: prime, sand, then a warm near-black satin paint. It has to tolerate the case's warmth; test it on the chip. Paint is also how to match the coral exactly.</small></span></li>
+      <li><span class="key">Coral</span><span class="val">No PETG with a published maker colour comes within ΔE 7 of #E27B5B. The closest opaque, non-fluorescent PETG-family filament is 3D-Fuel Pro PCTG Tangerine Orange (E4505, maker hex #F16A47, ΔE 4.6). It is more vivid than the target. It prints at 260–280 °C, within the A1 mini's 300 °C, and wants the bed at its 80 °C maximum.<small>Fallbacks: Polymaker PETG Orange (PB05005, #DC7C40, ΔE 7.9, yellower), or paint. 3D-Fuel Pro PCTG Fluorescent Orange (E45F5, #E77863) reads ΔE 3.7, but it glows and is translucent (a transmission distance of 9.9). Every maker hex here is a display colour, not a measurement of a printed part.</small></span></li>
+      <li><span class="key">The period</span><span class="val">The period is its own recess, with the enamel 0.05 mm below the face. P1 prints face down, so a filament swap cannot colour it alone. Fill it after printing with a coral enamel or acrylic paint pen and wipe the face clean.<small>The alternative is an AMS lite print with the period in a second filament. It adds purge and time.</small></span></li>
+      <li><span class="key">Hidden parts</span><span class="val">P3, P4 and P6 are hidden. Any dark PETG will do.</span></li>
+    </ul>
+  </section>
+
+  <section class="rec">
+    <div class="section-head">
+      <h2>Hardware. <span class="ital">Nothing exotic.</span></h2>
+      <div class="right">§ V — Bill of materials</div>
+    </div>
+    <div class="cap">In hand</div>
+    <ul class="ledger">
+      <li><span class="key">1 ×</span><span class="val">7.5-inch e-paper raw panel, 800 × 480, black and white, V2<small>Waveshare. The bare panel, 170.2 × 111.2 mm. Its own tail plugs into the driver board.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">Waveshare e-Paper Driver HAT, Rev2.3<small>Off the Pi's header now: taped face down to the backer, on a lead.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">Raspberry Pi 5 and the official 27 W USB-C supply</span></li>
+      <li><span class="key">1 ×</span><span class="val">Kailh Choc v1 switch, Brown<small>From Rev D.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">Blank keycap for Choc v1, 1u<small>17.5 × 16.5 mm, from Rev D. Choc v1 caps only.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">microSD card<small>Comes out only with the rear plate off; there is no tool-free access.</small></span></li>
+    </ul>
+    <div class="cap">To buy</div>
+    <ul class="ledger">
+      <li><span class="key">1 ×</span><span class="val">Kailh CPG135001S30 Choc hot-swap socket<small>Adafruit 5118, a 10-pack. It sits in P4's pocket.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">Adafruit 5938 solderless press-fit male header<small>Two pins, in J2. Out of stock when checked.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">GH1.25 9-pin to 9 × Dupont female lead, 150 mm<small>Driver board to header pins 1, 6, 11, 12, 18, 19, 22, 23 and 24. Availability not verified. The kit's lead, about 20 cm, is a stop-gap at the 20 cm limit.</small></span></li>
+      <li><span class="key">2 ×</span><span class="val">Dupont jumper, 10 cm, male to female<small>Female ends on J2.</small></span></li>
+      <li><span class="key">2 ×</span><span class="val">Dupont jumper, 10 cm, female to female<small>Each cut to 6 cm. They are the key's pigtail, clamped by the P6 shoes.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">USB-C 90° male-to-female adapter, up/down bend, 100 W / 5 A<small>In P2's saddle. Provisional: the saddle is set from the adapter you buy. Check that the bend is up/down, not sideways.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">USB 3.0 A-male 90° to A-female panel-mount lead, 20 cm or less<small>Upper USB 3.0 port to P2. Provisional cutout and ears, at an assumed 30 mm pitch. The known L-com part is 30 cm, too long.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">Passive Pi 5 heatsink, 12.5 mm or less above the board<small>Measure it, and check where its pin holes fall: they are 6.0 and 6.5 mm centre to centre from two standoffs, about 3.3–3.8 mm from the standoffs' sides. The Pi Hut's low-profile one is sold out.</small></span></li>
+      <li><span class="key">4 ×</span><span class="val">Silicone bumper, 12.7 mm across, 3.5 mm tall<small>In the floor rings. For a wooden desk.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">Mild-steel flat bar, 20 × 10 mm, about 110 mm long<small>Cut into two 54 mm bars and deburr. 108 mm is not enough once the saw's kerf is lost. They lie in the 55 mm floor bays.</small></span></li>
+    </ul>
+    <div class="cap">Fasteners</div>
+    <ul class="ledger">
+{{FASTENER_ROWS}}
+    </ul>
+    <div class="cap">Consumables</div>
+    <ul class="ledger">
+      <li><span class="key">1 ×</span><span class="val">Closed-cell foam, 1 mm<small>Four 10 × 9 mm pads, four 10 × 3 mm strips, and a 14 × 8 mm plug for the roof notch.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">Double-sided foam tape, 1 mm<small>The driver board's four pads and the two bars.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">Aluminium foil tape, 50 mm<small>On the backer's back. Required.</small></span></li>
+      <li><span class="key">1 ×</span><span class="val">Polyimide tape<small>The tail, and P4 to the flank.</small></span></li>
+      <li><span class="key">{{MASS_ALL}} g</span><span class="val">PETG<small>About that much, solid, for the unit with the gauge set.</small></span></li>
+    </ul>
+    <div class="cap">Only if a gate fails</div>
+    <ul class="ledger">
+      <li><span class="key">Fallback F</span><span class="val">Rev D's adapter board, a 24-pin 0.5 mm FFC of 100 mm, and a 200 mm GH lead<small>Only if G0.1 fails. The FFC's type, A or B, is chosen by test.</small></span></li>
+      <li><span class="key">J2 option B</span><span class="val">Mill-Max 867-22-002-70-501010 spring contact<small>Only if the press-fit pins will not start. It needs a holder on P2 that is not modelled.</small></span></li>
+    </ul>
+  </section>
+
+  <section class="rec">
+    <div class="section-head">
+      <h2>Before anything is printed. <span class="ital">What is still an estimate.</span></h2>
+      <div class="right">§ VI — Open items</div>
+    </div>
+    <div class="cap">Gates</div>
+    <ul class="ledger">
+      <li><span class="key"><b>A</b> · G1 Fit gauge</span><span class="val">Print P5 with P5b, P5c and P5d first, read them (§ VII, test 01) and set the XY shrinkage. Then run G0.1–G0.5 before printing anything else.<small>Test-fit P4's socket sleeves on a spare switch when P4 is printed; their handedness is unverified.</small></span></li>
+      <li><span class="key"><b>A</b> · G0.1 Tail</span><span class="val">Fit the driver board on the Pi, top face up. Prop the panel display-down on a 12–14 mm stack so the tail lies level with the socket mouth, slide the tail straight in, close the latch and run Waveshare's 7.5" V2 demo. If the image updates, build as drawn. It needs no printed part. Still open: the owner's 28 Nov test ran the replacement panel through Rev D's adapter board and a white FFC, which is Fallback F's chain, so it does not settle the direct plug of the panel's own tail.<small>If it works only display-side up, use Fallback F. That changes the backer and moves P2's roof notch, so P2 changes too. The tail rule stands: one 180° fold backward, crease along the long edge, never toward the front, never twisted, never S-bent.</small></span></li>
+      <li><span class="key"><b>B</b> · G0.2 Board layout</span><span class="val">Confirmed on 28 Nov: the 2×20 header is on the GH1.25 edge, opposite the FPC socket, as drawn. The owner's photo agrees.</span></li>
+      <li><span class="key"><b>C</b> · G0.3 Switches</span><span class="val">Set Display Config to B (0.47R) and Interface Config to 0 before the board goes on the backer. After that the switches face the backer and cannot be reached.<small>Neither switch can be read in the 28 Nov photos, so Display Config's position is unknown.</small></span></li>
+      <li><span class="key"><b>A</b> · G0.4 J2</span><span class="val">Two pins of the strip must line up on the pads, and a 1.0 mm bit must pass the holes. Press the two pins in now, on the bare Pi. If they will not start, J2 option B needs a holder on P2, or two joints are needed.<small>J2's position is estimated to ±0.5 mm, and the saddle clears the J2 housings by only {{SADDLE_J2}} mm.</small></span></li>
+      <li><span class="key"><b>A</b> · G0.5 Bought parts</span><span class="val">Measure them before printing P2: the adapter's socket axis (the window allows y 10.5–13.5), the supply plug's overmold, the USB-A cutout and ear pitch, the GH lead's length, the heatsink's height (12.5 mm at most) and the Dupont housing length (14.0 allowed, 15.0 still clears).</span></li>
+    </ul>
+    <div class="cap">Open items</div>
+    <ul class="ledger">
+      <li><span class="key"><b>A</b> · Heat</span><span class="val">The duct and the foil are designed but untested. The panel should stay under 40 °C up to a 32 °C room under load. The roof is meant to keep the Pi's warm air off the back of the panel.<small>The side bays look open between the roof's edge and the backer, so the hot channel is closed only behind the Pi itself (inferred). Without the foil, expect a hot spot 8 to 15 K above the rest. The SoC should sit at 50–60 °C at idle and throttle within minutes under sustained load.</small></span></li>
+      <li><span class="key"><b>B</b> · Key on hardware</span><span class="val">Written and tested in CI, not yet on hardware: tap, hold, confirm, boot from halt, the logind drop-in, the udev rule and the service's access to the key. The time of the hardware cut is unmeasured. Desktop images are not supported.<small>§ VII covers it: tap and hold, the cut time, the panel's 3V3 while halted, and the desktop check.</small></span></li>
+      <li><span class="key"><b>B</b> · Screen</span><span class="val">The desk face is a prototype, with previews in <code>screen/</code>. The full renderer, the routes and the panel changes come after stop (b). 11 of the 14 drawing subjects still fall back to the light conversion.<small>The middle view's label is the owner's call at stop (b): Now or Tasks. So is the calendar's compact clock, which drops when the title would get under 48 px, a change from the app's own calendar.</small></span></li>
+      <li><span class="key"><b>B</b> · Panel modes</span><span class="val">Settled on 28 Nov: the replacement panel was bought from Waveshare in mid-November 2026, so it is of the batch sold after 24 Oct 2023 that supports 4-grey, and partial refresh works on it. In Waveshare's demo the clock ticked over without the whole panel flashing. Still open: whether its 4-grey shows four distinct steps; the owner does not remember the demo's grey part.<small>The fast, partial and grey waveforms use a forced temperature and are not compensated for a warm panel. The 0.4 s partial sits outside the spec's 180 s guidance, which predates partial refresh.</small></span></li>
+      <li><span class="key"><b>B</b> · Key clamp</span><span class="val">The tab clamp is untested. The pads are about 2.6 mm across, PETG creeps, and the socket is rated for 100 insertions. Bench-proof it; if it fails, two joints on the loose socket, off the Pi.</span></li>
+      <li><span class="key"><b>B</b> · Borders</span><span class="val">The 9.78 mm border is from the spec drawing, not measured. With only 0.5 mm of window margin, the chin side shows any error. The real-size print laid in the gauge settles it.<small>The owner's ruler gives about 170 × 112 mm for the panel, which matches the drawing's 170.2 × 111.2. On 28 Nov he found the replacement panel's tail centred on its long edge (the drawing has it 1.05 mm off centre), and the border on the tail's edge looking like the drawing's 9.78 mm. Both are by eye.</small></span></li>
+      <li><span class="key"><b>B</b> · Heights</span><span class="val">Still allowances: the Pi's tallest part 18.0 mm, by ruler, with 1.5 mm of margin, and 2.0 mm for its underside. On the driver board: FPC socket 2.0, switches 3.5, GH 4.3, header 8.5 ({{HAT_TO_PI}} mm to the Pi), hole pattern 58 × 23, which the pads take to ±2.5. The JST GH socket's height is unknown.</span></li>
+      <li><span class="key"><b>B</b> · Wordmark</span><span class="val">The letters' outer loops were grown 0.15 mm. At the first layer, the narrowest face between two letters is {{MARK_NARROW}} mm. That is under the 0.6 mm feature floor, although the report marks the check as passing. The ‘e’ counter is {{MARK_COUNTER}} mm².</span></li>
+      <li><span class="key"><b>B</b> · Stability</span><span class="val">The masses are estimates. Weigh the unit and pull-test it at the key (§ VII).</span></li>
+      <li><span class="key"><b>B</b> · Availability</span><span class="val">The 150 mm GH lead and a USB 3.0 lead of 20 cm or less are not verified. Adafruit 5938 was out of stock.</span></li>
+      <li><span class="key"><b>C</b> · First layer</span><span class="val">The purge line, against P1's 174.8 mm first layer. The R 1.0 round between the face and the top land, which meets the bed at 77.3°. The lips' 2.0 mm flat overhang against their 0.1 mm clearance.</span></li>
+      <li><span class="key"><b>C</b> · Foam pads</span><span class="val">The top strips sit {{FOAM_TOP}} mm from the window, over the panel's top border. The bottom pads sit {{FOAM_BOTTOM}} mm from it. Place them by the land.</span></li>
+      <li><span class="key"><b>C</b> · P4 pilot skin</span><span class="val">Each shoe pilot leaves a {{P4_SKIN}} mm skin under it, under the 0.6 mm rule. It is the first layer on the bed, on a hidden face, with the switch housing behind it. The worst case is a small blister on that face. Accepted; the CAD is not changed.<small>An M2 × 4 cannot meet the rule: the pilot would have to be shallower than the screw's 2.7 mm of engagement.</small></span></li>
+      <li><span class="key"><b>C</b> · Board on tape</span><span class="val">The driver board is held on four 1 mm tape pads, not screws. The pads, pockets and window allow 2.5 mm either way.</span></li>
+    </ul>
+    <div class="prose">
+      <p>Dropped from Rev D's list: the ribbon, which the drawing's 24 mm tail and G0.1 replace; the adapter and the white cable, which are gone; the ports coupon, which P5c and G0.5 replace, with HDMI no longer exposed; the key software, which is written; the key fit, which coupon P5b settles; and J2's place, folded into G0.4.</p>
+      <p>The key is wired to J2, the Pi's power-button pads, so it also shuts the Pi down and wakes it. Two things are left out on purpose: the microSD card comes out only with the rear plate off, and the HDMI ports stay inside.</p>
+    </div>
+  </section>
+
+  <section class="rec">
+    <div class="section-head">
+      <h2>Hardware tests. <span class="ital">What only the real unit can settle.</span></h2>
+      <div class="right">§ VII — Hardware tests</div>
+    </div>
+    <div class="prose">
+      <p>Run them in this order. Each row says what to do, what passes and what to record. The same list is in <a href="hardware-tests.md">hardware-tests.md</a>, beside this page.</p>
+    </div>
+{{TEST_ROWS}}
+  </section>
+
+  <div class="end">End of record · Rev E</div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>window.SMYLTE_PARTS={{PARTS_JSON}};</script>
+<script>
+(function () {
+  "use strict";
+  var DATA = window.SMYLTE_PARTS;
+  var stage = document.getElementById("stage");
+  var labelsEl = document.getElementById("labels");
+  var hint = document.getElementById("hint");
+  function fail() { document.getElementById("fallback").style.display = "flex"; hint.style.display = "none"; }
+  if (!DATA) { fail(); return; }
+  var M = DATA.meta, I = M.info;
+
+  // ---------- record fields that come from the model ----------
+  function put(id, text) { var el = document.getElementById(id); if (el) el.textContent = text; }
+  put("m-rev", M.rev);
+  put("m-dims", M.W.toFixed(0) + " × " + M.depth_real.toFixed(0) + " × " + M.H.toFixed(0));
+  ["shell", "rear_plate", "backer", "key_carrier", "fit_gauge", "key_shoe"].forEach(function (k) {
+    put("i-" + k + "-a", I[k].bed[0].toFixed(1) + " × " + I[k].bed[1].toFixed(1) + " × " + I[k].bed[2].toFixed(1) + " mm on the bed");
+  });
+  put("m-chin", M.bezel.chin.toFixed(1)); put("m-top", M.bezel.top.toFixed(1));
+  if (M.key) { put("m-key-z", M.key.y.toFixed(0)); put("m-key-rear", M.key.from_rear.toFixed(0)); put("m-key-proud", M.key.proud.toFixed(1)); put("m-key-cut", M.key.cut.toFixed(1)); }
+
+  // ---------- model description, shared by both renderers ----------
+  var N = M.n_out, BACK = [0, 0, -1];
+  function ex(a, k, dx, dy) { return [a[0] * k + (dx || 0), a[1] * k + (dy || 0), a[2] * k]; }
+  var UP = [0, 1, 0];   // the camera's up
+  var GROUPS = [
+    { id: "shell", parts: ["shell", "mark", "mark_period"], ex: ex(N, 200), label: "Shell", edges: true },
+    { id: "inserts", parts: ["inserts"], ex: ex(N, 200) },
+    { id: "bars", parts: ["bars"], ex: ex(N, 200, 0, 35) },
+    { id: "feet", parts: ["feet"], ex: ex(N, 200, 0, -30) },
+    { id: "key", parts: ["key_switch", "key_stem", "keycap"], ex: ex(N, 200, 45), label: "View key", side: "right" },
+    { id: "carrier", parts: ["key_carrier", "key_socket", "key_shoes", "screws_key"], ex: ex(N, 200, -40), label: "Key carrier", edges: true },
+    { id: "panel", parts: ["panel_face", "panel_glass", "panel_tail"], ex: ex(N, 140), label: "E-paper panel" },
+    { id: "foam", parts: ["foam"], ex: ex(N, 110) },
+    { id: "backer", parts: ["backer"], ex: ex(N, 70), label: "Backer", edges: true },
+    { id: "hat", parts: ["hat_pcb", "hat_header", "hat_parts"], ex: ex(N, 40), label: "Driver board", side: "right" },
+    { id: "s_pi", parts: ["screws_pi"], ex: ex(BACK, 30) },
+    { id: "pi", parts: ["pi_pcb", "pi_metal", "pi_black", "pi_pins", "heatsink", "dupont", "j2_pins", "j2_housing"], ex: ex(BACK, 60), label: "Raspberry Pi 5", side: "right" },
+    { id: "rear", parts: ["rear_plate", "usbc_adapter", "usba_socket", "usba_lead", "screws_usba"], ex: ex(BACK, 120), label: "Rear plate", edges: true, side: "bottom" },
+    { id: "s_rear", parts: ["screws_rear"], ex: ex(BACK, 165) }
+  ];
+  var LEADS = ["gh_lead", "j2_leads"];   // drawn assembled only, like Rev D's cables
+  var PRINTED = {}; M.printed.forEach(function (k) { PRINTED[k] = true; });
+  var LOOK = {   // sRGB colour, roughness, metalness. Every part in GROUPS and LEADS needs an entry.
+    shell: [0x2b2d2f, 0.88, 0], mark: [0x151617, 0.95, 0], mark_period: [0xe27b5b, 0.8, 0], inserts: [0xb5913d, 0.4, 0.4],
+    bars: [0x78838c, 0.4, 0.5], feet: [0x0f0f0f, 0.95, 0],
+    key_switch: [0x2e2f31, 0.6, 0], key_stem: [0x7b4a2b, 0.6, 0], keycap: [0x141414, 0.82, 0],
+    key_carrier: [0x1b1c1d, 0.9, 0], key_socket: [0xd9d5ca, 0.6, 0], key_shoes: [0x1b1c1d, 0.9, 0], screws_key: [0x8f9399, 0.4, 0.4],
+    panel_face: [0xd4d1c6, 0.6, 0], panel_glass: [0xbfc2c0, 0.4, 0], panel_tail: [0xb66a1f, 0.55, 0], foam: [0x2a2a2a, 0.95, 0],
+    backer: [0x1b1c1d, 0.9, 0], hat_pcb: [0x1d4f9c, 0.6, 0], hat_header: [0x161616, 0.7, 0], hat_parts: [0xd9d5ca, 0.6, 0],
+    screws_pi: [0x8f9399, 0.4, 0.4], pi_pcb: [0x2c7a43, 0.6, 0], pi_metal: [0xc4c7cc, 0.38, 0.35], pi_black: [0x161616, 0.7, 0], pi_pins: [0xc7a547, 0.4, 0.3],
+    heatsink: [0x8a8f95, 0.4, 0.4], dupont: [0x161616, 0.7, 0], j2_pins: [0xc7a547, 0.4, 0.3], j2_housing: [0x161616, 0.7, 0],
+    rear_plate: [0x1b1c1d, 0.9, 0], usbc_adapter: [0x202020, 0.7, 0], usba_socket: [0x9aa0a6, 0.4, 0.4], usba_lead: [0x202020, 0.7, 0], screws_usba: [0x8f9399, 0.4, 0.4],
+    screws_rear: [0x8f9399, 0.4, 0.4], gh_lead: [0xb9bcc0, 0.6, 0], j2_leads: [0xb9bcc0, 0.6, 0]
+  };
+  // the wordmark is a recess; it is drawn as the shell colour in shadow
+  function shade(hex, k) { return (Math.round(((hex >> 16) & 255) * k) << 16) | (Math.round(((hex >> 8) & 255) * k) << 8) | Math.round((hex & 255) * k); }
+  var MARK_K = 0.5;
+  var PAPER = 0xd4d1c6;
+  // one entry per § IV row, in the same order; period null means the period is the mark's shade
+  var WAYS = [
+{{WAYS_JS}}
+  ];
+  function periodOf(w) { return w.period === null ? shade(w.shell, MARK_K) : w.period; }
+
+  function bytes(s) { var b = atob(s), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer; }
+  var GEO = {};
+  Object.keys(DATA.parts).forEach(function (k) {
+    var p = DATA.parts[k];
+    GEO[k] = { pos: new Float32Array(bytes(p.p)), idx: p.w === 2 ? new Uint16Array(bytes(p.i)) : new Uint32Array(bytes(p.i)) };
+  });
+  GROUPS.forEach(function (g) {
+    var mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+    g.parts.forEach(function (n) { var a = GEO[n].pos; for (var i = 0; i < a.length; i += 3) for (var j = 0; j < 3; j++) { var v = a[i + j]; if (v < mn[j]) mn[j] = v; if (v > mx[j]) mx[j] = v; } });
+    g.min = mn; g.max = mx;
+  });
+  function sphere(exploded) {
+    var mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+    GROUPS.forEach(function (g) { for (var j = 0; j < 3; j++) { var o = exploded ? g.ex[j] : 0; if (g.min[j] + o < mn[j]) mn[j] = g.min[j] + o; if (g.max[j] + o > mx[j]) mx[j] = g.max[j] + o; } });
+    var d = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]];
+    return { c: [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2], r: 0.5 * Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) };
+  }
+  var sA = sphere(false), sE = sphere(true);
+
+  // ---------- the panel's screen, drawn once to a canvas both renderers read ----------
+  var sc = document.createElement("canvas"); sc.width = 800; sc.height = 480;
+  // @@screen-image
+  // A desk-face render from screen/, embedded by record/build_record.py. The 1-bit image is
+  // tinted to the panel's look (display colour only): white to warm-grey paper, black to ink.
+  var SCREEN_SRC = {{SCREEN_SRC}}, SCREEN_PAPER = "#e8e4da", SCREEN_INK = "#1e1c1a";
+  function drawScreen() {
+    var img = new Image();
+    img.onload = function () {
+      var c = sc.getContext("2d");
+      c.imageSmoothingEnabled = false;
+      c.globalCompositeOperation = "source-over"; c.fillStyle = SCREEN_PAPER; c.fillRect(0, 0, 800, 480);
+      c.globalCompositeOperation = "multiply"; c.drawImage(img, 0, 0, 800, 480);
+      c.globalCompositeOperation = "lighten"; c.fillStyle = SCREEN_INK; c.fillRect(0, 0, 800, 480);
+      c.globalCompositeOperation = "source-over";
+      if (R) R.screenChanged();
+      dirty = true;
+    };
+    img.src = SCREEN_SRC;
+  }
+  // @@screen-mock
+  // Rev D's drawn sample screen. Only a build with --allow-missing-screen keeps it.
+  function drawScreen() {
+    var c = sc.getContext("2d"), ink = "#151513", mut = "#55534d";
+    c.fillStyle = "#d4d1c6"; c.fillRect(0, 0, 800, 480);
+    var serif = '"Newsreader", Georgia, serif', mono = '"JetBrains Mono", Menlo, monospace';
+    c.textAlign = "left"; c.fillStyle = mut; c.font = "500 15px " + mono; c.fillText("SAT · NOV 14", 40, 52);
+    c.textAlign = "right"; c.fillText("SAMPLE SCREEN", 760, 52); c.textAlign = "left";
+    c.fillStyle = ink; c.font = "500 60px " + serif; c.fillText("Today", 38, 116);
+    c.fillStyle = mut; c.font = "italic 400 26px " + serif; c.fillText("three events, four tasks", 206, 114);
+    c.fillStyle = ink; c.fillRect(40, 138, 720, 2);
+    [["09:30", "Standup"], ["13:00", "Lunch with the print shop"], ["16:00", "Review enclosure Rev " + M.rev]].forEach(function (e, i) {
+      var y = 186 + i * 46; c.fillStyle = mut; c.font = "500 19px " + mono; c.fillText(e[0], 40, y); c.fillStyle = ink; c.font = "400 28px " + serif; c.fillText(e[1], 132, y + 2); c.fillStyle = "rgba(21,21,19,.22)"; c.fillRect(40, y + 16, 720, 1);
+    });
+    ["Order a new panel", "Measure the ribbon", "Back up the server", "Renew the domain"].forEach(function (t, i) {
+      var x = 40 + (i % 2) * 366, y = 356 + Math.floor(i / 2) * 44; c.strokeStyle = ink; c.lineWidth = 2; c.strokeRect(x + 1, y - 18, 20, 20); c.fillStyle = ink; c.font = "400 25px " + serif; c.fillText(t, x + 36, y);
+    });
+    // tab strip: the key on the flank steps through these
+    c.fillStyle = "rgba(21,21,19,.22)"; c.fillRect(40, 424, 720, 1);
+    var sans = '"Hanken Grotesk", -apple-system, "Segoe UI", sans-serif', tx = 40;
+    c.textAlign = "left"; c.font = "500 17px " + sans;
+    ["Today", "Tasks", "Calendar"].forEach(function (t, i) {
+      var w = Math.ceil(c.measureText(t).width) + 24, r = 5, y0 = 436, h = 28;
+      if (i === 0) {
+        c.beginPath(); c.moveTo(tx + r, y0); c.arcTo(tx + w, y0, tx + w, y0 + h, r); c.arcTo(tx + w, y0 + h, tx, y0 + h, r); c.arcTo(tx, y0 + h, tx, y0, r); c.arcTo(tx, y0, tx + w, y0, r); c.closePath();
+        c.fillStyle = ink; c.fill(); c.fillStyle = "#d4d1c6";
+      } else c.fillStyle = mut;
+      c.fillText(t, tx + 12, y0 + 20); tx += w + 6;
+    });
+    if (R) R.screenChanged();
+    dirty = true;
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { drawScreen(); });
+  // @@screen-end
+
+  // ---------- view state and camera (no library needed) ----------
+  var HOME = { th: 0.62, ph: 1.25 }, SIDE = { th: 1.3, ph: 1.25 };
+  var S = { th: HOME.th, ph: HOME.ph, zoom: 1, pan: [0, 0, 0], t: 0, xray: 0, way: WAYS[0] };
+  var t0 = 0, t1 = 0, tStart = 0, xrayTo = 0, thA = 0, phA = 0, thB = 0, phB = 0, camK = 1, dirty = true, R = null;
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var FOV = 26 * Math.PI / 180, CAM = null;
+  function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function norm(a) { var l = Math.sqrt(dot(a, a)) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+  function updateCam(w, h) {
+    var t = S.t, tg = [0, 0, 0];
+    for (var j = 0; j < 3; j++) tg[j] = sA.c[j] + (sE.c[j] - sA.c[j]) * t + S.pan[j];
+    var r = sA.r + (sE.r - sA.r) * t, asp = w / h, hf = 2 * Math.atan(Math.tan(FOV / 2) * asp);
+    // exploded, Rev E runs long front to back: on a narrow stage it keeps the whole sphere
+    var d = r * (0.94 - (asp > 1.2 ? 0.12 : 0) * t) / Math.sin(Math.min(FOV, hf) / 2) / S.zoom;
+    var e = [tg[0] + d * Math.sin(S.ph) * Math.sin(S.th), tg[1] + d * Math.cos(S.ph), tg[2] + d * Math.sin(S.ph) * Math.cos(S.th)];
+    var f = norm(sub(tg, e)), rt = norm(cross(f, UP)), up = cross(rt, f);
+    CAM = { eye: e, tgt: tg, f: f, r: rt, u: up, k: 1 / Math.tan(FOV / 2), asp: asp, w: w, h: h };
+  }
+  function project(p) {
+    var v = sub(p, CAM.eye), z = dot(v, CAM.f);
+    return [(dot(v, CAM.r) * CAM.k / (CAM.asp * z) * 0.5 + 0.5) * CAM.w, (-dot(v, CAM.u) * CAM.k / z * 0.5 + 0.5) * CAM.h];
+  }
+  function ease(x) { return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; }
+
+  // =====================================================================
+  // Renderer 1: WebGL through three.js, when the browser offers it
+  // =====================================================================
+  function makeGL() {
+    var THREE = window.THREE;
+    if (!THREE || window.__forceSoft) return null;
+    var canvas = document.getElementById("gl"), renderer;
+    try { renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true }); } catch (e) { return null; }
+    if (!renderer || !renderer.getContext || !renderer.getContext()) return null;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    var scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(26, 1, 20, 6000);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xb7b0a0, 0.86));
+    [[0xffffff, 0.92, -220, 380, 320], [0xfff1dd, 0.6, 300, 160, -260], [0xffffff, 0.35, 60, -120, 240]].forEach(function (l) {
+      var d = new THREE.DirectionalLight(l[0], l[1]); d.position.set(l[2], l[3], l[4]); scene.add(d);
+    });
+    function lin(hex) { return new THREE.Color(hex).convertSRGBToLinear(); }
+    function geom(name) {
+      var g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(GEO[name].pos, 3));
+      g.setIndex(new THREE.BufferAttribute(GEO[name].idx, 1));
+      g.computeVertexNormals(); return g;
+    }
+    var mats = {};
+    Object.keys(LOOK).forEach(function (k) { mats[k] = new THREE.MeshStandardMaterial({ color: lin(LOOK[k][0]), roughness: LOOK[k][1], metalness: LOOK[k][2] }); });
+    var edgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16 });
+    var root = new THREE.Group(); scene.add(root);
+    GROUPS.forEach(function (gr) {
+      gr.node = new THREE.Group();
+      gr.parts.forEach(function (name) {
+        var g = geom(name); gr.node.add(new THREE.Mesh(g, mats[name]));
+        if (gr.edges && PRINTED[name]) gr.node.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 28), edgeMat));
+      });
+      root.add(gr.node);
+    });
+    // 1-bit edges stay crisp up close: magnification is nearest-neighbour. Minification uses mipmaps, so
+    // the panel does not alias when it is drawn smaller than 1:1. The canvas is
+    // 800 × 480, not a power of two: WebGL1 cannot mipmap that, so there minFilter stays Linear.
+    var tex = new THREE.CanvasTexture(sc); tex.encoding = THREE.sRGBEncoding;
+    tex.magFilter = THREE.NearestFilter;
+    if (renderer.capabilities.isWebGL2) {
+      tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
+    } else { tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter; }
+    function quad(q, uv) {
+      var g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array([].concat(q[0], q[1], q[2], q[3])), 3));
+      if (uv) g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
+      g.setIndex([0, 1, 2, 0, 2, 3]); return g;
+    }
+    var panelNode = GROUPS.filter(function (g) { return g.id === "panel"; })[0].node;
+    // the quads lie 0.01 mm apart on the panel's face: pulled forward in depth, as the soft renderer's bias does
+    panelNode.add(new THREE.Mesh(quad(M.panel_front), new THREE.MeshBasicMaterial({ color: PAPER, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })));
+    panelNode.add(new THREE.Mesh(quad(M.screen, true), new THREE.MeshBasicMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })));
+    var leads = LEADS.map(function (n) {
+      mats[n].transparent = true; mats[n].side = THREE.DoubleSide;
+      var mesh = new THREE.Mesh(geom(n), mats[n]); root.add(mesh); return mesh;
+    });
+    return {
+      name: "webgl",
+      setWay: function (w) {
+        mats.shell.color.copy(lin(w.shell)); mats.mark.color.copy(lin(shade(w.shell, MARK_K))); mats.mark_period.color.copy(lin(periodOf(w)));
+        mats.rear_plate.color.copy(lin(w.rear)); mats.backer.color.copy(lin(w.backer)); mats.key_carrier.color.copy(lin(w.backer)); mats.key_shoes.color.copy(lin(w.backer));
+        edgeMat.color.setHex(w.edge); edgeMat.opacity = w.eo;
+      },
+      screenChanged: function () { tex.needsUpdate = true; },
+      draw: function () {
+        var w = CAM.w, h = CAM.h;
+        if (renderer.domElement.width !== Math.round(w * renderer.getPixelRatio()) || renderer.domElement.height !== Math.round(h * renderer.getPixelRatio())) renderer.setSize(w, h, false);
+        camera.aspect = CAM.asp; camera.updateProjectionMatrix();
+        GROUPS.forEach(function (gr) { gr.node.position.set(gr.ex[0] * S.t, gr.ex[1] * S.t, gr.ex[2] * S.t); });
+        var lo = Math.max(0, 1 - S.t * 5);
+        leads.forEach(function (mesh, i) { mats[LEADS[i]].opacity = lo; mesh.visible = lo > 0.01; });
+        var so = 1 - 0.84 * S.xray; mats.shell.transparent = so < 0.999; mats.shell.opacity = so; mats.shell.depthWrite = so > 0.6;
+        ["mark", "mark_period"].forEach(function (k) { mats[k].transparent = mats.shell.transparent; mats[k].opacity = so; mats[k].depthWrite = mats.shell.depthWrite; });
+        camera.position.set(CAM.eye[0], CAM.eye[1], CAM.eye[2]); camera.lookAt(CAM.tgt[0], CAM.tgt[1], CAM.tgt[2]);
+        renderer.render(scene, camera);
+        return true;
+      }
+    };
+  }
+
+  // =====================================================================
+  // Renderer 2: plain canvas with a depth buffer. Needs no WebGL and no library.
+  // =====================================================================
+  function makeSoft() {
+    var canvas = document.createElement("canvas"); canvas.setAttribute("aria-label", "Interactive 3D model of the enclosure");
+    var ctx = canvas.getContext && canvas.getContext("2d");
+    if (!ctx) return null;
+    var old = document.getElementById("gl"); old.parentNode.replaceChild(canvas, old);
+
+    // per-vertex normals, smooth within each CAD face (vertices are not shared across faces)
+    Object.keys(GEO).forEach(function (k) {
+      var g = GEO[k], p = g.pos, ix = g.idx, n = new Float32Array(p.length), i;
+      for (i = 0; i < ix.length; i += 3) {
+        var a = ix[i] * 3, b = ix[i + 1] * 3, c = ix[i + 2] * 3;
+        var ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+        var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        n[a] += nx; n[a + 1] += ny; n[a + 2] += nz; n[b] += nx; n[b + 1] += ny; n[b + 2] += nz; n[c] += nx; n[c + 1] += ny; n[c + 2] += nz;
+      }
+      for (i = 0; i < n.length; i += 3) { var l = Math.sqrt(n[i] * n[i] + n[i + 1] * n[i + 1] + n[i + 2] * n[i + 2]) || 1; n[i] /= l; n[i + 1] /= l; n[i + 2] /= l; }
+      var nv = p.length / 3;
+      g.nrm = n; g.sx = new Float32Array(nv); g.sy = new Float32Array(nv); g.iz = new Float32Array(nv); g.li = new Float32Array(nv);
+    });
+    function quadGeo(q) { return { pos: new Float32Array([].concat(q[0], q[1], q[2], q[3])), idx: new Uint16Array([0, 1, 2, 0, 2, 3]), sx: new Float32Array(4), sy: new Float32Array(4), iz: new Float32Array(4), li: new Float32Array(4) }; }
+    var qPaper = quadGeo(M.panel_front), qScreen = quadGeo(M.screen), qUV = [0, 0, 1, 0, 1, 1, 0, 1];
+    var panelGroup = GROUPS.filter(function (g) { return g.id === "panel"; })[0];
+    var shellGroup = GROUPS.filter(function (g) { return g.id === "shell"; })[0];
+    function rgb(hex) { return [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255]; }
+    var col = {}; Object.keys(LOOK).forEach(function (k) { col[k] = rgb(LOOK[k][0]); });
+    var paper = rgb(PAPER), texel = null;
+    var LIGHTS = [[-220, 380, 320, 0.92], [300, 160, -260, 0.6], [60, -120, 240, 0.35]].map(function (l) { var n = norm(l); return [n[0], n[1], n[2], l[3]]; });
+    var W = 0, H = 0, img = null, buf = null, zb = null, tC = null, tZ = null;
+
+    function xform(g, ox, oy, oz, lit, bias) {
+      var p = g.pos, n = g.nrm, e = CAM.eye, f = CAM.f, r = CAM.r, u = CAM.u, kx = CAM.k / CAM.asp * 0.5 * W, ky = CAM.k * 0.5 * H, cx = W / 2, cy = H / 2;
+      for (var i = 0, j = 0; i < p.length; i += 3, j++) {
+        var x = p[i] + ox - e[0], y = p[i + 1] + oy - e[1], z = p[i + 2] + oz - e[2];
+        var vz = x * f[0] + y * f[1] + z * f[2], iz = 1 / vz;
+        g.sx[j] = cx + (x * r[0] + y * r[1] + z * r[2]) * kx * iz;
+        g.sy[j] = cy - (x * u[0] + y * u[1] + z * u[2]) * ky * iz;
+        g.iz[j] = iz * bias;
+        if (lit) {
+          var nx = n[i], ny = n[i + 1], nz = n[i + 2], L = 0.86 * (0.84 + 0.16 * ny);
+          for (var q = 0; q < 3; q++) { var d = nx * LIGHTS[q][0] + ny * LIGHTS[q][1] + nz * LIGHTS[q][2]; if (d > 0) L += d * LIGHTS[q][3]; }
+          g.li[j] = Math.pow(L, 0.4545);
+        } else g.li[j] = 1;
+      }
+    }
+    // Triangles into colour buffer C / depth buffer Z. zRef, when given, is a second depth
+    // buffer the fragment must also beat. uv, when given, samples the screen image.
+    function raster(g, c, cull, C, Z, zRef, uv) {
+      var ix = g.idx, X = g.sx, Y = g.sy, IZ = g.iz, LI = g.li, cr = c[0], cg = c[1], cb = c[2];
+      for (var i = 0; i < ix.length; i += 3) {
+        var a = ix[i], b = ix[i + 1], d = ix[i + 2];
+        var x0 = X[a], y0 = Y[a], x1 = X[b], y1 = Y[b], x2 = X[d], y2 = Y[d];
+        var area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        if (cull ? area >= 0 : area === 0) continue;
+        var minx = Math.max(0, Math.floor(Math.min(x0, x1, x2))), maxx = Math.min(W - 1, Math.ceil(Math.max(x0, x1, x2)));
+        var miny = Math.max(0, Math.floor(Math.min(y0, y1, y2))), maxy = Math.min(H - 1, Math.ceil(Math.max(y0, y1, y2)));
+        if (minx > maxx || miny > maxy) continue;
+        var inv = 1 / area;
+        var A0 = (y1 - y2) * inv, B0 = (x2 - x1) * inv, C0 = (x1 * y2 - x2 * y1) * inv;
+        var A1 = (y2 - y0) * inv, B1 = (x0 - x2) * inv, C1 = (x2 * y0 - x0 * y2) * inv;
+        var z0 = IZ[a], z1 = IZ[b], z2 = IZ[d], l0 = LI[a], l1 = LI[b], l2 = LI[d];
+        var dz0 = z0 - z2, dz1 = z1 - z2, dl0 = l0 - l2, dl1 = l1 - l2;
+        var u0, u1, u2, v0, v1, v2;
+        if (uv) { u0 = uv[a * 2] * z0; u1 = uv[b * 2] * z1; u2 = uv[d * 2] * z2; v0 = uv[a * 2 + 1] * z0; v1 = uv[b * 2 + 1] * z1; v2 = uv[d * 2 + 1] * z2; }
+        for (var y = miny; y <= maxy; y++) {
+          var py = y + 0.5, px = minx + 0.5, w0 = A0 * px + B0 * py + C0, w1 = A1 * px + B1 * py + C1, o = y * W + minx;
+          for (var x = minx; x <= maxx; x++, o++, w0 += A0, w1 += A1) {
+            if (w0 < -1e-5 || w1 < -1e-5 || w0 + w1 > 1.00001) continue;
+            var zz = z2 + w0 * dz0 + w1 * dz1;
+            if (zz <= Z[o] || (zRef && zz <= zRef[o])) continue;
+            Z[o] = zz;
+            if (uv && texel) {
+              var uu = (u2 + w0 * (u0 - u2) + w1 * (u1 - u2)) / zz, vv = (v2 + w0 * (v0 - v2) + w1 * (v1 - v2)) / zz;
+              var tx = Math.min(799, Math.max(0, uu * 800 | 0)), ty = Math.min(479, Math.max(0, (1 - vv) * 480 | 0));
+              C[o] = texel[ty * 800 + tx];
+            } else {
+              var gI = l2 + w0 * dl0 + w1 * dl1, rr = cr * gI, gg = cg * gI, bb = cb * gI;
+              C[o] = 0xff000000 | ((bb > 255 ? 255 : bb) << 16) | ((gg > 255 ? 255 : gg) << 8) | (rr > 255 ? 255 : rr);
+            }
+          }
+        }
+      }
+    }
+    function drawGroup(gr, C, Z, zRef) {
+      var t = S.t, ox = gr.ex[0] * t, oy = gr.ex[1] * t, oz = gr.ex[2] * t;
+      gr.parts.forEach(function (name) { var g = GEO[name]; xform(g, ox, oy, oz, true, 1); raster(g, col[name], true, C, Z, zRef, null); });
+      if (gr === panelGroup) {
+        xform(qPaper, ox, oy, oz, false, 1.0004); raster(qPaper, paper, true, C, Z, zRef, null);
+        xform(qScreen, ox, oy, oz, false, 1.0008); raster(qScreen, paper, true, C, Z, zRef, qUV);
+      }
+    }
+    return {
+      name: "soft",
+      setWay: function (w) {
+        col.shell = rgb(w.shell); col.mark = rgb(shade(w.shell, MARK_K)); col.mark_period = rgb(periodOf(w));
+        col.rear_plate = rgb(w.rear); col.backer = rgb(w.backer); col.key_carrier = rgb(w.backer); col.key_shoes = rgb(w.backer);
+      },
+      screenChanged: function () { try { texel = new Uint32Array(sc.getContext("2d").getImageData(0, 0, 800, 480).data.buffer); } catch (e) { texel = null; } },
+      draw: function (scale) {
+        var w = Math.max(2, Math.round(CAM.w * scale)), h = Math.max(2, Math.round(CAM.h * scale));
+        if (w !== W || h !== H) {
+          W = w; H = h; canvas.width = W; canvas.height = H;
+          img = ctx.createImageData(W, H); buf = new Uint32Array(img.data.buffer); zb = new Float32Array(W * H); tC = null;
+        }
+        buf.fill(0); zb.fill(0);
+        var veil = S.xray > 0.004;
+        GROUPS.forEach(function (gr) { if (!(veil && gr === shellGroup)) drawGroup(gr, buf, zb, null); });
+        if (S.t < 0.2 && 1 - S.t * 5 > 0.98) {                    // leads, assembled state only
+          LEADS.forEach(function (n) { xform(GEO[n], 0, 0, 0, true, 1); raster(GEO[n], col[n], false, buf, zb, null, null); });
+        }
+        if (veil) {                                              // shell as a single translucent skin
+          if (!tC) { tC = new Uint32Array(W * H); tZ = new Float32Array(W * H); }
+          tC.fill(0); tZ.fill(0); drawGroup(shellGroup, tC, tZ, zb);
+          var al = 1 - 0.84 * S.xray, n = W * H;
+          for (var i = 0; i < n; i++) {
+            if (tZ[i] === 0) continue;
+            var s = tC[i], d = buf[i], da = (d >>> 24) / 255, oa = al + da * (1 - al), k = da * (1 - al);
+            var r = ((s & 255) * al + (d & 255) * k) / oa, gg = (((s >> 8) & 255) * al + ((d >> 8) & 255) * k) / oa, b = (((s >> 16) & 255) * al + ((d >> 16) & 255) * k) / oa;
+            buf[i] = ((oa * 255) << 24) | (b << 16) | (gg << 8) | r;
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+        return true;
+      }
+    };
+  }
+
+  R = makeGL() || makeSoft();
+  if (!R) { fail(); return; }
+  var soft = R.name === "soft";
+  if (soft) hint.textContent = "Drag to turn · software view";
+
+  // ---------- labels ----------
+  var labels = [];
+  GROUPS.forEach(function (gr) {
+    if (!gr.label) return;
+    var el = document.createElement("span"); el.textContent = gr.label; labelsEl.appendChild(el);
+    labels.push({ el: el, gr: gr, side: gr.side || "top", x: 0, y: 0, w: 0 });
+  });
+  function placeLabels() {
+    var w = CAM.w, h = CAM.h, t = S.t, lo = Math.max(0, Math.min(1, (t - 0.55) / 0.35));
+    labels.forEach(function (L) {
+      var g = L.gr, x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      for (var i = 0; i < 8; i++) {
+        var p = project([(i & 1 ? g.max[0] : g.min[0]) + g.ex[0] * t, (i & 2 ? g.max[1] : g.min[1]) + g.ex[1] * t, (i & 4 ? g.max[2] : g.min[2]) + g.ex[2] * t]);
+        if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
+      }
+      var lw = L.el.offsetWidth, x, y;
+      if (L.side === "right") { x = x1 + 8; y = (y0 + y1) / 2 - 9; } else if (L.side === "bottom") { x = (x0 + x1) / 2 - lw / 2; y = y1 + 8; } else { x = (x0 + x1) / 2 - lw / 2; y = y0 - 26; }
+      L.x = Math.max(6, Math.min(x, w - lw - 6)); L.y = Math.max(6, Math.min(y, h - 52)); L.w = lw;
+    });
+    if (lo > 0) {
+      var placed = labels.slice().sort(function (a, b) { return a.y - b.y; });
+      for (var i = 1; i < placed.length; i++) for (var j = 0; j < i; j++) {
+        var A = placed[j], B = placed[i];
+        if (B.x < A.x + A.w + 4 && A.x < B.x + B.w + 4 && Math.abs(B.y - A.y) < 24) B.y = A.y + 24;
+      }
+    }
+    labels.forEach(function (L) { L.el.style.transform = "translate(" + L.x.toFixed(1) + "px," + L.y.toFixed(1) + "px)"; L.el.style.opacity = lo.toFixed(2); });
+  }
+
+  // ---------- colourways ----------
+  var waysEl = document.getElementById("ways"), wayNote = document.getElementById("waynote");
+  function hex(n) { return "#" + ("000000" + n.toString(16)).slice(-6); }
+  function setWay(w) {
+    S.way = w; R.setWay(w);
+    Array.prototype.forEach.call(waysEl.querySelectorAll("button"), function (b) { b.setAttribute("aria-pressed", b.dataset.id === w.id ? "true" : "false"); });
+    wayNote.textContent = w.note; dirty = true;
+  }
+  WAYS.forEach(function (w) {
+    var b = document.createElement("button"); b.type = "button"; b.className = "pill"; b.dataset.id = w.id; b.setAttribute("aria-pressed", "false");
+    var s = document.createElement("span"); s.className = "sw";
+    var s1 = document.createElement("i"); s1.style.background = hex(w.shell); var s2 = document.createElement("i"); s2.style.background = hex(w.rear);
+    s.appendChild(s1); s.appendChild(s2); b.appendChild(s); b.appendChild(document.createTextNode(w.name));
+    b.addEventListener("click", function () { setWay(w); }); waysEl.appendChild(b);
+  });
+
+  // ---------- frame loop ----------
+  var lastChange = 0, sharp = false, HQ = Math.min(window.devicePixelRatio || 1, 2.5), lastMs = 0;
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (S.t !== t1 || camK < 1) {
+      var k = reduce ? 1 : Math.min(1, (now - tStart) / 820), e = ease(k);
+      S.t = t0 + (t1 - t0) * e; if (k >= 1) S.t = t1;
+      if (camK < 1) { camK = k; S.th = thA + (thB - thA) * e; S.ph = phA + (phB - phA) * e; }
+      dirty = true;
+    }
+    if (S.xray !== xrayTo) { S.xray += (xrayTo - S.xray) * (reduce ? 1 : 0.2); if (Math.abs(S.xray - xrayTo) < 0.01) S.xray = xrayTo; dirty = true; }
+    var w = stage.clientWidth, h = stage.clientHeight; if (!w || !h) return;
+    if (CAM && (CAM.w !== w || CAM.h !== h)) dirty = true;
+    var refine = soft && !dirty && !sharp && now - lastChange > 170;
+    if (!dirty && !refine) return;
+    if (dirty) { lastChange = now; sharp = false; } else sharp = true;
+    dirty = false;
+    updateCam(w, h);
+    var q0 = performance.now();
+    R.draw(soft ? (refine ? HQ : (lastMs > 26 ? 0.75 : 1)) : 1);
+    if (soft && !refine) lastMs = performance.now() - q0;
+    placeLabels();
+  }
+
+  // ---------- pointer control ----------
+  var pts = {}, pinch = 0, mid = null;
+  function count() { return Object.keys(pts).length; }
+  stage.addEventListener("pointerdown", function (e) { try { stage.setPointerCapture(e.pointerId); } catch (x) {} pts[e.pointerId] = { x: e.clientX, y: e.clientY }; stage.classList.add("dragging"); pinch = 0; mid = null; hint.style.opacity = "0"; });
+  stage.addEventListener("pointermove", function (e) {
+    var p = pts[e.pointerId]; if (!p) return; camK = 1;
+    var dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (count() === 1) { S.th -= dx * 0.0075; S.ph = Math.max(0.12, Math.min(2.6, S.ph - dy * 0.006)); }
+    else if (count() === 2 && CAM) {
+      var k = Object.keys(pts), a = pts[k[0]], b = pts[k[1]], dist = Math.hypot(a.x - b.x, a.y - b.y), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      if (pinch) S.zoom = Math.max(0.5, Math.min(4, S.zoom * dist / pinch));
+      if (mid) { var s = sA.r * 2.4 / (stage.clientHeight * S.zoom), mx = -(m.x - mid.x) * s, my = (m.y - mid.y) * s; for (var j = 0; j < 3; j++) S.pan[j] += CAM.r[j] * mx + CAM.u[j] * my; }
+      pinch = dist; mid = m;
+    }
+    dirty = true;
+  });
+  function up(e) { delete pts[e.pointerId]; pinch = 0; mid = null; if (!count()) stage.classList.remove("dragging"); }
+  stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
+  stage.addEventListener("wheel", function (e) { e.preventDefault(); S.zoom = Math.max(0.5, Math.min(4, S.zoom * Math.exp(-e.deltaY * 0.0012))); dirty = true; }, { passive: false });
+
+  // ---------- controls ----------
+  var seg = document.getElementById("seg"), bA = document.getElementById("b-asm"), bE = document.getElementById("b-exp");
+  function explode(on) {
+    t0 = S.t; t1 = on ? 1 : 0; tStart = performance.now();
+    var to = on ? SIDE : HOME; thA = S.th; phA = S.ph; thB = to.th; phB = to.ph; camK = 0; S.zoom = 1; S.pan = [0, 0, 0];
+    seg.style.setProperty("--i", on ? 1 : 0); bA.setAttribute("aria-pressed", on ? "false" : "true"); bE.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  bA.addEventListener("click", function () { explode(false); });
+  bE.addEventListener("click", function () { explode(true); });
+  document.getElementById("xray").addEventListener("change", function (e) { xrayTo = e.target.checked ? 1 : 0; });
+  document.getElementById("reset").addEventListener("click", function () { var to = t1 ? SIDE : HOME; camK = 1; S.th = to.th; S.ph = to.ph; S.zoom = 1; S.pan = [0, 0, 0]; dirty = true; });
+
+  setWay(WAYS[0]); drawScreen();
+  requestAnimationFrame(frame);
+  window.__smylte = { mode: R.name, explode: explode, set: function (a, b, z) { camK = 1; S.th = a; S.ph = b; if (z) S.zoom = z; dirty = true; }, xray: function (x) { xrayTo = x; }, ms: function () { return lastMs; } };
+})();
+</script>
+</body>
+</html>
