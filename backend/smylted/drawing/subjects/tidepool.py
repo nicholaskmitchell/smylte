@@ -14,6 +14,11 @@ Night: the same bank and pool under the moon, its light lying on the water.
 Each finished task lights a glowing speck of plankton in the pool; everything
 done brings the crab; Start ripples the moon's reflection; overdue work brings
 a cloud beside the moon, a second a step beyond it at more.
+
+Paper (the desk unit, drawn for ink): the same pool at midday. The rocks are a
+light tone that keeps clear of their cracks and of the starfish, which is
+solid; the flat stone is a light tone too. The anemones are solid with a
+glint, and everything done brings the crab, its shell solid.
 """
 from __future__ import annotations
 
@@ -23,7 +28,7 @@ from datetime import date
 from ..pen import PEN, WOBBLE, curve, ellipse, line, loop, poly
 from ..rng import Rng
 from ..scene import Sketch, SketchBuilder
-from ..state import DayState, Theme
+from ..state import Composition, DayState
 from . import _kit as k
 
 SEA = 36.0                # the far sea line
@@ -124,6 +129,7 @@ class TidePool:
     id = 'tidepool'
     since = date(2026, 1, 1)
     until = None
+    PAPER = True
     JOINS = frozenset(frozenset(p) for p in (
         # The bank stands on the shore; the rim runs behind the stone, its
         # ends on the stone's outline.
@@ -133,11 +139,13 @@ class TidePool:
         ('sun', 'sea'), ('seaweed', 'rock'), ('seaweed', 'shore'), ('crab', 'rock'),
     ))
 
-    def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
+    def render(self, state: DayState, theme: Composition, rng: Rng) -> Sketch:
         b = SketchBuilder(self.id, theme, rng)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))
+        elif theme == 'paper':
+            _paper(b, s, rng.fork('paper'))
         else:
             _night(b, s, rng.fork('night'))
         return b.build(state)
@@ -418,3 +426,75 @@ def _night(b: SketchBuilder, s: dict, r: Rng) -> None:
         k.glow_dot(b, x, y, PLANKTON_R, halo=11, when=(('reward', i), *PLANNED), part=f'plankton:{i}')
         b.anchor(i, x, y)
     b.ambient(1.0, (('focus',),), _ripples(s['ripple']))
+
+
+# ── paper: the desk unit's composition, drawn for ink ───────────────────────
+
+ROCK_CLEAR = 4.0          # the rocks' tone keeps this far from every line on and round them
+
+
+def _paper_rocks(s: dict) -> list:
+    """The bank's tone: under its top, over the shore, clear of the clefts and
+    the starfish (which sits in paper on the biggest rock)."""
+    strokes, region = s['bank']
+    bank = list(region.points[:len(BANK)])
+    shore = k.samples(s['shore'], step=0.5)
+    ink = [p for st in strokes for p in k.samples(st, step=0.5)]
+    ink += shore + k.samples(_starfish(*s['star']), step=0.5)
+
+    def span(x: float):
+        tops = [y0 + (y1 - y0) * (x - x0) / (x1 - x0) for (x0, y0), (x1, y1) in zip(bank, bank[1:])
+                if min(x0, x1) <= x <= max(x0, x1) and x0 != x1]
+        lo = k.extent(shore, x, 0.5)
+        return (min(tops), lo[0]) if tops and lo else None
+    return k.tone_runs(ink, bank[0][0], bank[-1][0], span, clear=ROCK_CLEAR)
+
+
+def _paper_stone(s: dict) -> list:
+    """The flat stone's tone, clear of its line and of the rim behind it."""
+    edge = k.samples(s['stone'], step=0.5)
+    ink = edge + k.samples(s['rim'], step=0.5)
+    xs = [x for x, _ in s['stone'].points]
+    return k.tone_runs(ink, min(xs), max(xs), lambda x: k.extent(edge, x, 0.5), clear=ROCK_CLEAR,
+                       min_depth=3.0)
+
+
+def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
+    """The day at midday, drawn for ink: `_setting` with the rocks in a light
+    tone and the starfish solid, the crab solid when it comes, the anemones
+    solid with a glint; no wash, no boil, no ambient, no overdue weed or cloud."""
+    b.line(line((1.0, SEA), (159.0, SEA + 0.3)), part='sea')
+    for x0, x1, y in WAVES:
+        b.line(curve(*((x0 + (x1 - x0) * i / 6, y + 0.9 * math.sin(i * 1.9)) for i in range(7))), part='wave')
+    strokes, _ = s['bank']
+    for pts in _paper_rocks(s):
+        b.shade(poly(*pts), 'light', part='rock')
+    for pts in _paper_stone(s):
+        b.shade(poly(*pts), 'light', part='rock')
+    for st in strokes:
+        b.line(st, part='rock')
+    b.line(s['stone'], part='rock')
+    b.line(s['rim'], part='rim')
+    b.line(s['shore'], part='shore')
+    b.solid(_starfish(*s['star']), part='starfish')       # solid alone, no outline over it
+    for n, (x, y, facing, size) in enumerate(SHELLS, start=1):
+        b.line(_shell(x, y, facing, size), part=f'shell:{n}')
+    cx, cy = STILL
+    b.line(curve((cx - 22, cy + 1), (cx, cy + 0.2), (cx + 22, cy + 1)), when=(('nothingPlanned',), ('idle',)),
+           part='still')
+    # Everything done: the crab, its shell solid, its claws and legs in the pen.
+    x, y = s['crab']
+    done = (('allDone',),)
+    b.solid(ellipse(x, y, 7.0, 4.2, n=10), when=done, part='crab')
+    for side in (-1, 1):
+        b.line(curve((x + side * 5.6, y - 2.4), (x + side * 8.6, y - 5.4), (x + side * 9.4, y - 8.4),
+                     (x + side * 11.8, y - 11.4), (x + side * 9.4, y - 8.4), (x + side * 7.4, y - 12.0),
+                     corners=(2, 3, 4)), when=done, part='crab')
+        b.line(line((x + side * 10.4, y + 5.4), (x + side * 6.2, y + 1.8), (x + side * 2.0, y + 4.0),
+                    (x + side * 4.4, y + 8.6)), when=done, part='crab')
+    k.sun(b, r.fork('sun-n'), 80, 14, 4.8, when=(k.MIDDAY,), rays=5, ray_gap=4.4, ray_len=3.0)
+    # The anemones, solid with a glint: round, so a hatch would read as a button.
+    for n, (x, y) in enumerate(s['anemones']()):
+        b.filled(_anemone(x, y, s['turns'][n]), when=(('reward', n), *PLANNED), part=f'anemone:{n}',
+                 paper='glint')
+        b.anchor(n, x, y)

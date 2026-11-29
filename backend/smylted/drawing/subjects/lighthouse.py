@@ -13,16 +13,21 @@ Night: the lamp is lit, and its beam reaches out over the sea. Each finished
 task is a boat's light on the water; everything done sends a second, wider
 beam the other way; Start turns the light, three rays round the lantern;
 overdue work brings a cloud beside the moon, a second a step beyond it.
+
+Paper (the desk unit, drawn for ink): the same lighthouse at midday. The
+point and the tower's middle stripe are a light tone; the dome, the flag and
+the pennant are solid; the sails are hatched inside their outlines.
 """
 from __future__ import annotations
 
+import functools
 import math
 from datetime import date
 
 from ..pen import curve, line, loop, poly
 from ..rng import Rng
 from ..scene import Sketch, SketchBuilder
-from ..state import DayState, Theme
+from ..state import Composition, DayState
 from . import _kit as k
 
 SEA = 96.0                # the sea line, across the frame
@@ -79,6 +84,7 @@ class Lighthouse:
     id = 'lighthouse'
     since = date(2026, 1, 1)
     until = None
+    PAPER = True
     JOINS = frozenset(frozenset(p) for p in (
         ('tower', 'point'), ('tower', 'gallery'), ('gallery', 'lantern'), ('lantern', 'pole'),
         ('flag', 'pole'), ('pennant', 'pole'), ('flag', 'pennant'), ('sea', 'tower'),
@@ -87,11 +93,13 @@ class Lighthouse:
         ('lantern', 'tower'),
     ))
 
-    def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
+    def render(self, state: DayState, theme: Composition, rng: Rng) -> Sketch:
         b = SketchBuilder(self.id, theme, rng)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))
+        elif theme == 'paper':
+            _paper(b, s, rng.fork('paper'))
         else:
             _night(b, s, rng.fork('night'))
         return b.build(state)
@@ -294,3 +302,68 @@ def _night(b: SketchBuilder, s: dict, r: Rng) -> None:
     b.filled(k.ring(cx, cy, 3.0, 8), part='lamp')
     _boats(b, s, night=True)
     b.ambient(1.0, (('focus',),), _rays)
+
+
+# ── paper: the desk unit's composition, drawn for ink ───────────────────────
+
+SHADE_CLEAR = 3.6         # the point's tone keeps this far from its line and the tower's
+STRIPE_INSET = 4.0        # the tower's stripe keeps this far inside its bands and sides
+
+
+@functools.cache
+def _paper_point() -> tuple:
+    """The point's tone, inside its line and clear of the tower's foot. The
+    point and the tower are fixed, so this is worked out once."""
+    edge = k.samples(loop(*POINT, corners=(FOOT_L, BROW, TOE)), step=0.5)
+    land = [p for p in k.samples(loop(*POINT, corners=(FOOT_L, BROW, TOE)), step=1.0) if p[1] <= 150.5]
+    ink = list(edge)
+    for side in (0, 1):
+        x0 = BASE[side]
+        ink += k.samples(line((TOP[side], GALLERY_Y), (x0, _land_y(x0, land) + 0.6)), step=0.5)
+    return tuple(tuple(pts) for pts in k.tone_runs(ink, 8.0, 94.0, lambda x: k.extent(edge, x, 0.5),
+                                                   clear=SHADE_CLEAR))
+
+
+def _paper_flag():
+    """The flag at rest, the outline `_flag` draws for shape 0."""
+    top, foot = FLAG_HOIST
+    fly, dip, lift, low = 61.5, -0.9, 0.5, 0.3
+    hx = 50.7
+    return loop((hx, top), (55.6, top + dip), (fly, top + 0.8 + lift), (fly - 0.6, foot + 0.2 + low),
+                (55.6, foot + dip), (hx, foot), corners=(0, 2, 3, 5))
+
+
+def _paper_pennant():
+    """The pennant, the outline `_pennant` draws."""
+    hx = 50.7
+    return loop((hx, POLE_TOP), (62.0, 16.4), (74.0, 13.2), (87.0, 9.4), (74.0, 15.0), (62.0, 18.6),
+                (hx, POLE_TOP + 2.0), corners=(0, 3, 6))
+
+
+def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
+    """The day at midday, drawn for ink: the point and the tower's middle
+    stripe in a light tone, the dome, the flag and the pennant solid, the
+    sails hatched; no wash, no boil, no ambient, no overdue cloud."""
+    for pts in _paper_point():
+        b.shade(poly(*pts), 'light', part='point')
+    b.line(loop(*POINT, corners=(FOOT_L, BROW, TOE)), part='point')
+    for x, y, h in LAP:
+        b.line(curve((x - h, y + 0.4), (x - h / 3, y - 0.5), (x + h / 3, y + 0.5), (x + h, y - 0.3)),
+               part='point')
+    _sea_line(b)
+    _waves(b)
+    i = STRIPE_INSET
+    ya, yb = BANDS[0] + i, BANDS[1] - i
+    (la, ra), (lb, rb) = _tower_x(ya), _tower_x(yb)
+    b.shade(poly((la + i, ya), (ra - i, ya), (rb - i, yb), (lb + i, yb)), 'light', part='tower')
+    _tower(b, s)
+    x0, y0, x1, y1 = LANTERN
+    b.solid(loop((x0 - 0.6, y0), (46.2, 33.4), (50.0, DOME_TOP), (53.8, 33.4), (x1 + 0.6, y0), corners=(0, 4)),
+            part='lantern')
+    b.line(line((50.0, LANTERN[1]), (50.0, LANTERN[3])), part='lantern')
+    b.solid(_paper_flag(), when=(('idle',),), part='flag')
+    b.solid(_paper_pennant(), when=(('allDone',),), part='pennant')
+    for n, (x, y) in enumerate(GULLS):
+        _gull(b, x, y, n)
+    k.sun(b, r.fork('sun-n'), 124, 18, 5.0, when=(k.MIDDAY,), ray_gap=4.4, ray_len=3.2)
+    _boats(b, s, night=False)

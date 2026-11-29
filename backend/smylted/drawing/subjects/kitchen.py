@@ -18,6 +18,11 @@ the shelf where the jars stood, and the loaf is put away under a cloth. The
 rolls catch the oven's light;
 Start sends heat shimmering up the oven door; everything done hangs the tea
 towel; overdue work is as by day, the cloud beside the moon.
+
+Paper (the desk unit, drawn for ink): the same counter at midday. The panes
+but the sun's are a light tone, the shelf and the counter's front edge are
+solid, the doors are panelled in the fine pen and the loaf's shade side is a
+light tone; the rolls are paper inside their outline, with their score.
 """
 from __future__ import annotations
 
@@ -27,7 +32,7 @@ from datetime import date
 from ..pen import curve, ellipse, line, loop, poly
 from ..rng import Rng
 from ..scene import Sketch, SketchBuilder
-from ..state import DayState, Theme
+from ..state import Composition, DayState
 from . import _kit as k
 
 WIN = (10.0, 12.0, 74.0, 64.0)
@@ -84,6 +89,7 @@ class KitchenCounter:
     id = 'kitchen'
     since = date(2026, 1, 1)
     until = None
+    PAPER = True
     JOINS = frozenset(frozenset(p) for p in (
         ('sun', 'window'), ('jar', 'shelf'), ('cat', 'shelf'), ('board', 'counter'), ('loaf', 'board'),
         ('cloth', 'board'), ('cloth', 'counter'),
@@ -91,11 +97,13 @@ class KitchenCounter:
         ('roll', 'rack'), ('towel', 'counter'), ('towel', 'cupboard'), ('oven', 'cupboard'),
     ))
 
-    def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
+    def render(self, state: DayState, theme: Composition, rng: Rng) -> Sketch:
         b = SketchBuilder(self.id, theme, rng)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))
+        elif theme == 'paper':
+            _paper(b, s, rng.fork('paper'))
         else:
             _night(b, s, rng.fork('night'))
         return b.build(state)
@@ -420,3 +428,79 @@ def _night(b: SketchBuilder, s: dict, r: Rng) -> None:
             avoid=((mx, my, 8.5), cloud), gap=14, part='star')
     _rolls(b, s, night=True)
     b.ambient(1.0, (('focus',),), _shimmer)
+
+
+# ── paper: the desk unit's composition, drawn for ink ───────────────────────
+
+SHADE_INSET = 3.6         # a tone keeps this far inside the lines round it
+SUN_PANE = 1              # the pane the midday sun is in (PANES' order)
+EDGE_TOP = TOP + 2.4      # the counter's front edge, a solid band from here down to EDGE
+PANEL_IN = (7.0, 15.0, 7.0)   # a door's panel, in from its sides, its top and its foot (clear of the knob)
+TOWEL_CLEAR = 5.0         # the left panel's top edge stops this far either side of the towel
+KNOB_R = 1.8              # a door's knob, solid
+LOAF_SHADE = (2.0, 13.0)  # the loaf's shade: right of its middle by, and below its base less
+
+
+def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
+    """The day at midday, drawn for ink: the panes but the sun's in the light
+    tone, the shelf and the counter's front edge solid, the doors panelled in
+    the fine pen, the loaf's shade side a light tone, the rolls paper with
+    their score; no wash, no boil, no ambient, no weather (the desk unit pins
+    the hour to noon and shows no overdue work)."""
+    i = SHADE_INSET
+    x0, y0, x1, y1 = WIN
+    xm, ym = MUNTIN_X, MUNTIN_Y
+    panes = [(x0 + i, y0 + i, xm - i, ym - i), (xm + i, y0 + i, x1 - i, ym - i),
+             (x0 + i, ym + i, xm - i, y1 - i), (xm + i, ym + i, x1 - i, y1 - i)]
+    for n, (a, c, e, f) in enumerate(panes):
+        if n != SUN_PANE:
+            b.shade(poly((a, c), (e, c), (e, f), (a, f)), 'light', part='window')
+    # The desk's paper sun: a smaller disc, paper between ring and rays.
+    k.sun(b, r.fork('sun-n'), *PANES[SUN_PANE], 3.0, when=(k.MIDDAY,), ray_gap=4.4, ray_len=2.4, rays=5)
+    # Each door's panel, in the fine pen; the towel hangs in front of the left one's top.
+    (a0, a1), (c0, c1) = DOORS
+    t0, t1 = TOWEL
+    side, top_in, foot_in = PANEL_IN
+    pt, pb = DOOR_TOP + top_in, DOOR_FOOT - foot_in
+    for n, (px0, px1) in enumerate(((a0 + side, a1 - side), (c0 + side, c1 - side))):
+        box = poly((px0, pt), (px1, pt), (px1, pb), (px0, pb))
+        if n == 1:
+            b.line(box, part='panel', weight='fine')
+            continue
+        b.line(box, when=(('notAllDone',),), part='panel', weight='fine')
+        b.line(line((t0 - TOWEL_CLEAR, pt), (px0, pt), (px0, pb), (px1, pb), (px1, pt), (t1 + TOWEL_CLEAR, pt)),
+               when=(('allDone',),), part='panel', weight='fine')
+    # The counter's front edge, a solid band; the towel hangs over its middle.
+    l, rr = 1.5, 158.5
+    e0, e1 = EDGE_TOP, EDGE + 0.1
+    for xa, xb, when in ((l, t0 - 1.2, ()), (t0 - 1.6, t1 + 1.6, (('notAllDone',),)), (t1 + 1.2, rr, ())):
+        b.solid(poly((xa, e0), (xb, e0), (xb, e1), (xa, e1)), when=when, part='counter')
+    # The shelf's board, solid.
+    sx0, sx1, sy = SHELF
+    b.solid(poly((sx0, sy), (sx1, sy), (sx1, sy + 4.6), (sx0, sy + 4.6)), part='shelf')
+    # The loaf's shade side, its lower right, under the slashes.
+    cx, base = s['loaf_x'], BOARD[2]
+    pts = _loaf_pts(s)
+    shade = k.inset_poly(k.outline_points(loop(*pts, corners=(0, len(pts) - 1))), i)
+    shade = k.clip_half(shade, lambda p: p[0] - (cx + LOAF_SHADE[0]))
+    shade = k.clip_half(shade, lambda p: p[1] - (base - LOAF_SHADE[1]))
+    if len(shade) >= 3:
+        b.shade(poly(*shade), 'light', when=PLANNED, part='loaf')
+    _window(b)
+    _shelf(b, s, night=False)
+    _counter(b)
+    _cupboards(b, night=False)
+    for x in (a1 - 6.5, c0 + 6.5):
+        b.solid(k.ring(x, DOOR_TOP + 8.0, KNOB_R, 7), part='cupboard')
+    _board(b, s, night=False)
+    _loaf(b, s)
+    _flour(b, s)
+    _rack(b)
+    _towel(b)
+    # The rolls, paper with their score, as bread is.
+    for n, ((x, y), a) in enumerate(s['rolls']):
+        when = (('reward', n), *PLANNED)
+        b.filled(_roll(x, y), when=when, part=f'roll:{n}', paper='light')
+        ends = k.rotate(((x - 2.3, y - 4.6), (x + 2.1, y - 6.6)), (x, y - 5.6), a)
+        b.line(line(*ends), when=when, part=f'roll:{n}')
+        b.anchor(n, x, y)

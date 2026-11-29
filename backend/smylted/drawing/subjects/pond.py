@@ -13,16 +13,21 @@ Night: the same pond under the moon, its reflection a soft light on the
 water. Each finished task lights a lily; everything done brings the frog onto
 the largest pad; Start sends ripples across the moon's reflection; overdue
 work brings a cloud beside the moon, a second a step beyond it at more.
+
+Paper (the desk unit, drawn for ink): the same pond at midday, the water
+paper but for three strokes of the fine pen. The pads are a mid tone, the
+bulrush heads and the frog's pupils solid; the lilies are paper inside their
+outline, with a solid heart.
 """
 from __future__ import annotations
 
 import math
 from datetime import date
 
-from ..pen import PEN, WOBBLE, curve, ellipse, line, loop
+from ..pen import PEN, WOBBLE, curve, ellipse, line, loop, poly
 from ..rng import Rng
 from ..scene import Sketch, SketchBuilder
-from ..state import DayState, Theme
+from ..state import Composition, DayState
 from . import _kit as k
 
 # The pond's rim, all the way round from the inlet's upper lip: the far edge
@@ -93,6 +98,7 @@ class LilyPond:
     id = 'pond'
     since = date(2026, 1, 1)
     until = None
+    PAPER = True
     JOINS = frozenset(frozenset(p) for p in (
         # The reeds grow at the water's edge; a lily sits against its pad (or
         # between two); the setting sun rests on the far bank, and the bank
@@ -100,11 +106,13 @@ class LilyPond:
         ('reed', 'rim'), ('reed', 'bank'), ('lily', 'pad'), ('sun', 'bank'),
     ))
 
-    def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
+    def render(self, state: DayState, theme: Composition, rng: Rng) -> Sketch:
         b = SketchBuilder(self.id, theme, rng)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))
+        elif theme == 'paper':
+            _paper(b, s, rng.fork('paper'))
         else:
             _night(b, s, rng.fork('night'))
         return b.build(state)
@@ -389,3 +397,46 @@ def _night(b: SketchBuilder, s: dict, r: Rng) -> None:
         k.glow_dot(b, x, y, GLOW_R, halo=11, when=(('reward', i), *PLANNED), part=f'lily:{i}')
         b.anchor(i, x, y)
     b.ambient(1.0, (('focus',),), _ripples)
+
+
+# ── paper: the desk unit's composition, drawn for ink ───────────────────────
+
+PAD_INSET = 3.6           # a pad's tone keeps this far inside its line
+HEART_R = 1.5             # a lily's solid heart
+PUPIL_R = 1.05            # the frog's pupils, solid, in its eye rings
+# The calm water, three short strokes in the fine pen: (middle x, y, half-length),
+# inside CALM, where no pad or lily goes.
+RIPPLES = ((66.0, 88.0, 8.0), (79.0, 92.6, 5.5), (69.0, 97.2, 4.0))
+
+
+def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
+    """The day at midday, drawn for ink: the water paper but for three strokes
+    of the fine pen, the pads in the mid tone, the bulrushes solid, the lilies
+    paper with a solid heart; no wash, no boil, no ambient, no weather (the
+    desk unit pins the hour to noon and shows no overdue work)."""
+    # A smaller disc than the day's, the same reach: paper between ring and rays.
+    k.sun(b, r.fork('sun-n'), 98, 15, 4.8, when=(k.MIDDAY,), ray_gap=4.4, ray_len=3.0)
+    b.line(curve(*BANK), part='bank')
+    b.line(s['rim'], part='rim')
+    for base, head in s['reeds']:
+        stem, bulrush, spike = _reed(base, head)
+        b.line(stem, part='reed')
+        b.solid(bulrush, part='reed')
+        b.line(spike, part='reed')
+    # The largest pad holds the frog when everything is done: no tone under it.
+    for i, notch in enumerate(s['notches']):
+        pad = _pad(i, notch)
+        when = (('notAllDone',),) if i == 0 else ()
+        b.shade(poly(*k.inset_poly(k.outline_points(pad), PAD_INSET)), 'mid', when=when, part=f'pad:{i}')
+        b.line(pad, part=f'pad:{i}')
+    for (x, y), when in ((FROG_BANK, (('notAllDone',),)), ((PADS[0][0], PADS[0][1] - 0.5), (('allDone',),))):
+        _frog(b, x, y, when)
+        for side in (-1, 1):
+            b.solid(k.ring(x + side * 5.0, y - 5.8, PUPIL_R, 6), when=when, part='frog')
+    for x, y, half in RIPPLES:
+        b.line(line((x - half, y), (x + half, y + 0.2)), part='water', weight='fine')
+    for i, (x, y) in enumerate(s['lilies']):
+        when = (('reward', i), *PLANNED)
+        b.filled(_lily(x, y, s['tilt'][i]), when=when, part=f'lily:{i}', paper='light')
+        b.solid(k.ring(x, y, HEART_R, 7), when=when, part=f'lily:{i}')
+        b.anchor(i, x, y)

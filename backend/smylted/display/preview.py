@@ -1,14 +1,15 @@
 """The desk face's previews: every view at 800×480, and the real-size print-outs.
 
     python -m smylted desk-preview --out DIR [--date 2026-11-25]
-                                   [--subject tree|desk|washing-line]
+                                   [--subject ID]
 
 Drawn from the demo day (`demo.py`) through `render.render_frame`, the function
 the routes call, so a preview is the face that ships rather than a second
 renderer that agrees with it today. The drawing comes from the drawing package
-as the desk route will take it: `desk_drawing`, then `paper.paper_image` at
-`desk.DRAWING_SIZE`, through `paper.one_bit` for the one-bit panel, at four
-levels for the 4-grey one.
+as the desk route takes it (`SmylteService.desk_drawing`): `desk_drawing`, then
+`paper.paper_image` at `desk.DRAWING_SIZE`, through `paper.one_bit` for the
+one-bit panel, at four levels for the 4-grey one. ID is any subject of the
+daily drawing (`ROSTER`, all fourteen); the default is the tree.
 
 What it writes (`files`), with `--subject tree`:
 
@@ -17,14 +18,18 @@ What it writes (`files`), with `--subject tree`:
   * `today-half-4grey.png`, `now-1bit.png`, `now-4grey.png`,
     `calendar-1bit.png`, `calendar-4grey.png`;
   * `today-half-desk-1bit.png`, `today-half-washing-line-1bit.png`: the other
-    two prototype subjects (the files are named after whichever two the
-    `--subject` is not);
+    two prototype subjects (the files are named after whichever two of
+    `SUBJECTS` the `--subject` is not; for a subject outside the three they
+    are all three);
   * `today-strip-now-1bit.png`: the panel just after a tap from Today to Now,
     the strip moved and the page not yet redrawn;
   * `type-scale-1bit.png` and `type-scale-real-size.pdf`, the type sheet;
   * `today-real-size.png` (pHYs at the panel's pitch, 0.204 mm) and
     `today-real-size.pdf`: Today, half done, at real size;
-  * `sheet.png`, a contact sheet of the PNGs.
+  * `sheet.png`, a contact sheet of the PNGs;
+  * `drawings-1bit.png`: every subject's one-bit drawing alone, one column
+    each, with Today at none, three and all six rows done (`drawings_sheet`),
+    outside the contact sheet, as `sheet.png` is.
 
 The PDFs are A4 at five times the panel's pixel pitch, the page scaled by a
 whole number with no smoothing, so the panel's area prints at exactly
@@ -43,10 +48,14 @@ from datetime import date
 
 from PIL import Image, ImageDraw
 
+from ..drawing import subjects
 from . import demo, desk
 from .render import render_frame
 
+# The three subjects the Today previews were first drawn with: `files` names
+# the "others" after them. ROSTER is every subject `--subject` takes.
 SUBJECTS = ("tree", "desk", "washing-line")
+ROSTER = tuple(s.id for s in subjects.ROSTER)
 
 # The panel's pixel pitch, and the print-outs' resolution.
 PITCH_MM = 0.204
@@ -72,6 +81,10 @@ _SHEET_SCALE = 2
 _SHEET_GAP = 24
 _SHEET_LABEL_H = 28
 
+# The drawings sheet: the drawings at full size, a column to each subject.
+_DRAWINGS_GAP = 16
+_DRAWINGS_LABEL_W = 56
+
 # What each role is set in on the type sheet: words the face already shows,
 # but for the Headline's technical sample, which has the g, a, s and y whose
 # shapes break first.
@@ -94,6 +107,7 @@ def files(subject: str = "tree") -> list[str]:
     """The files `write` writes for `subject`, sorted."""
     others = [s for s in SUBJECTS if s != subject]
     names = [
+        "drawings-1bit.png",
         "today-0-1bit.png", "today-half-1bit.png", "today-all-1bit.png",
         "today-half-4grey.png", "now-1bit.png", "now-4grey.png",
         "calendar-1bit.png", "calendar-4grey.png",
@@ -117,6 +131,29 @@ def drawing_for(frame: dict, day: str, subject: str, palette: str) -> Image.Imag
     if palette == "mono":
         return paper.one_bit(paper.paper_image(sketch, desk.DRAWING_SIZE[0], levels=2))
     return paper.paper_image(sketch, desk.DRAWING_SIZE[0], levels=4)
+
+
+def drawings_sheet(day: str) -> Image.Image:
+    """Every subject's one-bit drawing alone, at `desk.DRAWING_SIZE`: a column
+    to each subject of `ROSTER` under its id, and a row to each of the demo's
+    Today frames, none, half and all done, the state named at the left. A cell
+    whose subject has no drawing that day stays white."""
+    cw, ch = desk.DRAWING_SIZE
+    sheet = Image.new("L", (_DRAWINGS_LABEL_W + len(ROSTER) * (cw + _DRAWINGS_GAP),
+                            _SHEET_LABEL_H + len(demo.DONE) * (ch + _DRAWINGS_GAP)), 255)
+    draw = ImageDraw.Draw(sheet)
+    for j, (key, done) in enumerate(demo.DONE.items()):
+        frame = demo.frame("habits", done=done, day=day)
+        y = _SHEET_LABEL_H + j * (ch + _DRAWINGS_GAP)
+        desk._text(draw, "small", (0, y + ch // 2), "none" if key == "0" else key)
+        for i, subject in enumerate(ROSTER):
+            x = _DRAWINGS_LABEL_W + i * (cw + _DRAWINGS_GAP)
+            if j == 0:
+                desk._text(draw, "small", (x, _SHEET_LABEL_H - 10), subject)
+            drawing = drawing_for(frame, day, subject, "mono")
+            if drawing is not None:
+                sheet.paste(drawing.convert("L"), (x, y))
+    return sheet
 
 
 def render(frame: dict, *, palette: str, drawing: Image.Image | None = None) -> bytes:
@@ -197,8 +234,8 @@ def contact_sheet(images: list[tuple[str, Image.Image]]) -> Image.Image:
 def write(out_dir: str, *, day: str = demo.DAY, subject: str = "tree") -> list[str]:
     """Write every preview into `out_dir` (created if need be). Returns the
     file names, sorted, which are `files(subject)`."""
-    if subject not in SUBJECTS:
-        raise ValueError(f"subject must be one of {SUBJECTS}")
+    if subject not in ROSTER:
+        raise ValueError(f"subject must be one of {ROSTER}")
     date.fromisoformat(day)
     os.makedirs(out_dir, exist_ok=True)
     out: dict[str, bytes] = {}
@@ -240,7 +277,10 @@ def write(out_dir: str, *, day: str = demo.DAY, subject: str = "tree") -> list[s
     sheet = contact_sheet([(n, Image.open(io.BytesIO(out[n]))) for n in pngs])
     with open(os.path.join(out_dir, "sheet.png"), "wb") as fh:
         fh.write(_png(sheet))
-    written = sorted([*out, "type-scale-real-size.pdf", "today-real-size.pdf", "sheet.png"])
+    with open(os.path.join(out_dir, "drawings-1bit.png"), "wb") as fh:
+        fh.write(_png(drawings_sheet(day)))
+    written = sorted([*out, "type-scale-real-size.pdf", "today-real-size.pdf", "sheet.png",
+                      "drawings-1bit.png"])
     assert written == files(subject), written
     return written
 
@@ -251,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Write the desk face's previews and real-size print-outs.")
     parser.add_argument("--out", required=True, help="the folder to write into")
     parser.add_argument("--date", default=demo.DAY, help="the demo day (YYYY-MM-DD)")
-    parser.add_argument("--subject", default="tree", choices=SUBJECTS,
+    parser.add_argument("--subject", default="tree", choices=ROSTER,
                         help="the drawing on the main Today previews")
     args = parser.parse_args(argv)
     try:

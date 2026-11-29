@@ -19,8 +19,8 @@ from smylted.display import demo, desk, preview
 from smylted.display.render import render_frame
 
 FILES = [
-    "calendar-1bit.png", "calendar-4grey.png", "now-1bit.png", "now-4grey.png",
-    "sheet.png",
+    "calendar-1bit.png", "calendar-4grey.png", "drawings-1bit.png", "now-1bit.png",
+    "now-4grey.png", "sheet.png",
     "today-0-1bit.png", "today-all-1bit.png", "today-half-1bit.png",
     "today-half-4grey.png", "today-half-desk-1bit.png",
     "today-half-washing-line-1bit.png", "today-real-size.pdf", "today-real-size.png",
@@ -51,12 +51,22 @@ def test_another_subject_names_the_other_two(tmp_path):
     assert "today-half-desk-1bit.png" not in names
     assert len(names) == len(FILES)
     with pytest.raises(ValueError):
-        preview.write(str(tmp_path), subject="kite")
+        preview.write(str(tmp_path), subject="no-such-subject")
+
+
+def test_any_roster_subject_is_one_and_the_others_are_the_three_prototypes():
+    assert preview.SUBJECTS == ("tree", "desk", "washing-line")
+    assert len(preview.ROSTER) == 14 and set(preview.SUBJECTS) < set(preview.ROSTER)
+    names = preview.files("kite")
+    assert {n for n in names if n.startswith("today-half-") and n.endswith("-1bit.png")} == {
+        "today-half-1bit.png", "today-half-tree-1bit.png", "today-half-desk-1bit.png",
+        "today-half-washing-line-1bit.png"}
+    assert len(names) == len(FILES) + 1
 
 
 def test_sizes_and_pixel_formats(out):
     for name in FILES:
-        if not name.endswith(".png") or name == "sheet.png":
+        if not name.endswith(".png") or name in ("sheet.png", "drawings-1bit.png"):
             continue
         img = _png(out, name)
         assert img.size == (800, 480), name
@@ -147,6 +157,23 @@ def test_the_strip_preview_is_todays_page_under_nows_strip(out):
     assert tapped.crop((0, 0, 800, y0)).tobytes() == page.crop((0, 0, 800, y0)).tobytes()
     assert tapped.crop((0, y0, 800, y1)).tobytes() == now.crop((0, y0, 800, y1)).tobytes()
     assert tapped.tobytes() != page.tobytes()
+
+
+def test_the_drawings_sheet_has_a_column_to_each_subject_and_a_row_to_each_state(out):
+    cw, ch = desk.DRAWING_SIZE
+    sheet = _png(out, "drawings-1bit.png")
+    assert (sheet.width - 56) / (cw + 16) == len(preview.ROSTER) == 14
+    assert (sheet.height - 28) / (ch + 16) == len(demo.DONE) == 3
+    assert sheet.tobytes() == preview.drawings_sheet(demo.DAY).tobytes()
+    # A cell is that subject's one-bit drawing, in its column and its row.
+    for i, subject in ((0, "tree"), (13, "kitchen")):
+        for j, done in enumerate(demo.DONE.values()):
+            frame = demo.frame("habits", done=done)
+            drawing = preview.drawing_for(frame, demo.DAY, subject, "mono")
+            x, y = 56 + i * (cw + 16), 28 + j * (ch + 16)
+            assert sheet.crop((x, y, x + cw, y + ch)).tobytes() == drawing.convert("L").tobytes(), \
+                (subject, done)
+    assert preview.ROSTER[0] == "tree" and preview.ROSTER[-1] == "kitchen"
 
 
 def test_the_type_sheet_is_desks(out):

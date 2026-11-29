@@ -15,6 +15,11 @@ Night: the same shelves under a wall lamp in the corner, whose light falls in a
 cone across the upper books and pools on the board. The picture holds the moon
 and two stars. Each finished task stands a coral book in a soft glow;
 everything done brings the cat to sleep in the lamplight; Start turns the page.
+
+Paper (the desk unit, drawn for ink): the same shelves at midday. The picture
+has a solid frame round a noon sun; the old books are a light tone under their
+bands; the brackets and the bookend are solid; the coral books are hatched.
+Everything done brings the cat, a solid silhouette asleep on the books.
 """
 from __future__ import annotations
 
@@ -24,7 +29,7 @@ from datetime import date
 from ..pen import HAND_MIN_SEGMENT, curve, ellipse, line, loop, poly
 from ..rng import Rng
 from ..scene import Sketch, SketchBuilder
-from ..state import DayState, Theme
+from ..state import Composition, DayState
 from . import _kit as k
 
 UPPER, LOWER = 92.0, 162.0       # the boards' top lines; each front edge is 5 below
@@ -64,6 +69,7 @@ class Bookshelf:
     id = 'bookshelf'
     since = date(2026, 1, 1)
     until = None
+    PAPER = True
     JOINS = frozenset(frozenset(p) for p in (
         # The brackets are drawn in the board's own stroke, so they need no join.
         ('book', 'board'), ('book',), ('rbook', 'board'), ('bookend', 'board'),
@@ -72,11 +78,13 @@ class Bookshelf:
         ('page', 'book'),
     ))
 
-    def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
+    def render(self, state: DayState, theme: Composition, rng: Rng) -> Sketch:
         b = SketchBuilder(self.id, theme, rng)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))
+        elif theme == 'paper':
+            _paper(b, s, rng.fork('paper'))
         else:
             _night(b, s, rng.fork('night'))
         return b.build(state)
@@ -360,3 +368,72 @@ def _night(b: SketchBuilder, s: dict, r: Rng) -> None:
     _shelf(b, s)
     _rewards(b, s, night=True)
     b.ambient(1.0, (('focus',),), _page(s))
+
+
+# ── paper: the desk unit's composition, drawn for ink ───────────────────────
+
+ROW_INSET = 2.4           # the old books' tone keeps this far inside their lines
+FRAME_BAR = 2.8           # the picture's frame, solid this far in from its line
+SUN_R, SUN_GAP, SUN_RAY = 3.0, 4.2, 2.0   # the picture's noon sun
+
+
+def _paper_cat(s: dict):
+    """The sleeping cat's outline, as `_cat` draws it."""
+    y = UPPER - max(h for _, _, h, _, _ in s['upper'])
+    x = 11.0
+
+    def p(u: float, v: float):
+        return (x + u, y - v)
+    return loop(p(0, 0), p(0.8, 5.6), p(6.5, 10.2), p(14, 11), p(18.6, 9.6), p(19.8, 13), p(22.2, 10.6),
+                p(24.6, 13), p(26.2, 9.4), p(27.8, 4.6), p(27, 0), corners=(0, 5, 7, 10))
+
+
+def _paper_sun(b: SketchBuilder, r: Rng, cx: float, cy: float) -> None:
+    """The picture's noon sun, for ink: a closed ring (k.sun's overlapping
+    ends make a tail at this size) and five rays standing clear of it."""
+    when = (k.MIDDAY,)
+    b.line(k.ring(cx, cy, SUN_R, 9), when=when, part='sun')
+    base = r.uniform(0, 2 * math.pi)
+    for i in range(5):
+        a = base + 2 * math.pi * i / 5 + r.uniform(-0.14, 0.14)
+        ln = SUN_RAY * (1.0 if i % 2 == 0 else 0.75)
+        r0 = SUN_R + SUN_GAP
+        b.line(line((cx + r0 * math.cos(a), cy + r0 * math.sin(a)),
+                    (cx + (r0 + ln) * math.cos(a), cy + (r0 + ln) * math.sin(a))), when=when, part='sun')
+
+
+def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
+    """The day at midday, drawn for ink: a dark frame, the old books in a
+    light tone under their bands, the coral books hatched; no wash, no boil,
+    no ambient, no overdue pile (the desk unit pins the hour and the overdue)."""
+    x0, y0, x1, y1 = FRAME
+    t = FRAME_BAR
+    for pts in (((x0, y0), (x1, y0), (x1, y0 + t), (x0, y0 + t)),
+                ((x0, y1 - t), (x1, y1 - t), (x1, y1), (x0, y1)),
+                ((x0, y0 + t), (x0 + t, y0 + t), (x0 + t, y1 - t), (x0, y1 - t)),
+                ((x1 - t, y0 + t), (x1, y0 + t), (x1, y1 - t), (x1 - t, y1 - t))):
+        b.solid(poly(*pts), part='frame')
+    _paper_sun(b, r.fork('sun-n'), 81.0, 23.0)
+    # The old books, a light tone from under their bands to the board.
+    d = ROW_INSET
+    for books, base in ((s['upper'], UPPER), (s['lower'][:2], LOWER)):
+        band = base - min(h for _, _, h, _, _ in books) + books[0][3]
+        top = band + 0.8 * (len(books) - 1) + 0.3 + d
+        b.shade(poly((books[0][0] + d, top), (books[-1][1] - d, top), (books[-1][1] - d, base - d),
+                     (books[0][0] + d, base - d)), 'light', part='book')
+    _boards(b)
+    for y in (UPPER, LOWER):                      # the brackets, solid under the board's line
+        f = y + FRONT
+        for bx in BRACKETS:
+            b.solid(poly((bx - 4.5, f + 0.4), (bx, f + 8.5), (bx + 4.5, f + 0.4)), part='board')
+    _frame(b)
+    _old_books(b, s)
+    _open_book(b, s)
+    x = BOOKEND                                   # the bookend, solid, no outline over it
+    b.solid(poly((x, UPPER + 0.4), (x, UPPER - 22), (x + 4.6, UPPER - 22), (x + 4.6, UPPER - 4.6),
+                 (x + 9.2, UPPER - 4.6), (x + 9.2, UPPER + 0.5)), part='bookend')
+    _plant(b, s)
+    # Everything done: the cat asleep on the books, a solid silhouette.
+    b.solid(_paper_cat(s), when=(('allDone',),), part='cat')
+    _flat(b)
+    _rewards(b, s, night=False)

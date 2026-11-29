@@ -532,3 +532,134 @@ def steam(b: SketchBuilder, x: float, y: float, frame: int, frames: int, height:
             sway = math.sin(phase + t * 4 + k * 0.2) * (1.4 + t * 2.0)
             pts.append((x + dx + sway, y - t * height))
         b.line(curve(*pts), part=part, when=tuple(when))
+
+
+def extent(samples: Sequence[Point], x: float, reach: float = 0.75) -> tuple[float, float] | None:
+    """The lowest and highest y of `samples` within `reach` of x, or None."""
+    ys = [py for px, py in samples if abs(px - x) <= reach]
+    return (min(ys), max(ys)) if ys else None
+
+
+def tone_runs(ink: Sequence[Point], x0: float, x1: float,
+              span: Callable[[float], tuple[float, float] | None], *, clear: float,
+              step: float = 1.0, ystep: float = 0.25, min_depth: float = 4.0,
+              smooth: int = 2, every: int = 3, min_cols: int = 3) -> list[list[Point]]:
+    """Where a paper tone fits, as polygons to pass to `poly`: a tone that keeps
+    `clear` from every line round it and inside it, however the lines wander.
+
+    In each column from x0 to x1 (every `step`) `span(x)` gives the region's
+    (top, bottom), or None. The column's tone is the longest unbroken run of
+    heights in it (every `ystep`) at least `clear` from every point of `ink`
+    (sample the strokes at 0.5). Each top is then lowered to the lowest of the
+    tops within `smooth` columns and each bottom raised to the highest of the
+    bottoms, and a column with a missing neighbour is dropped, so the tone has
+    no spur or notch narrower than the hatch's pitch (no crumbs at its edge).
+    Columns at least `min_depth` deep, side by side, make one polygon: every
+    `every`-th column's top left to right (the last always), then their
+    bottoms back. A polygon of fewer than `min_cols` columns is dropped.
+    Deterministic, and draws nothing from any rng."""
+    room = _Clearance([(x, y, clear) for x, y in ink])
+    n = max(1, int(round((x1 - x0) / step)))
+    raw: list[tuple[float, tuple[float, float] | None]] = []
+    for i in range(n + 1):
+        x = x0 + (x1 - x0) * i / n
+        sp = span(x)
+        best = run = None
+        if sp is not None:
+            for j in range(int((sp[1] - sp[0]) / ystep) + 1):
+                y = sp[0] + ystep * j
+                if room.clear((x, y)):
+                    run = (run[0], y) if run else (y, y)
+                else:
+                    if run and (best is None or run[1] - run[0] > best[1] - best[0]):
+                        best = run
+                    run = None
+            if run and (best is None or run[1] - run[0] > best[1] - best[0]):
+                best = run
+        raw.append((x, best))
+    cols: list[tuple[float, tuple[float, float] | None]] = []
+    for i, (x, iv) in enumerate(raw):
+        if iv is None or i < smooth or i > n - smooth:
+            cols.append((x, None))
+            continue
+        near = [raw[j][1] for j in range(i - smooth, i + smooth + 1)]
+        if any(v is None for v in near):
+            cols.append((x, None))
+            continue
+        top, bottom = max(v[0] for v in near), min(v[1] for v in near)
+        cols.append((x, (top, bottom) if bottom - top >= min_depth else None))
+    out: list[list[Point]] = []
+    group: list[tuple[float, tuple[float, float]]] = []
+    for x, iv in cols + [(0.0, None)]:
+        if iv is not None:
+            group.append((x, iv))
+            continue
+        if len(group) >= min_cols:
+            keep = group[::every]
+            if keep[-1] is not group[-1]:
+                keep.append(group[-1])
+            out.append([(gx, a) for gx, (a, _) in keep] + [(gx, b) for gx, (_, b) in reversed(keep)])
+        group = []
+    return out
+
+
+# ── paper: polygons for the desk unit's tones and solids ────────────────────
+
+def outline_points(stroke: Stroke, step: float = 2.5) -> list[Point]:
+    """The stroke as the pen draws it (`samples`, the spline, no wobble),
+    thinned to points at least `step` apart; a closed stroke's last point is
+    dropped when it nearly meets its first. A polygon for `inset_poly`, a
+    tone or a solid. Draws nothing from any rng."""
+    pts = samples(stroke, step=0.5)
+    out = [pts[0]]
+    for p in pts[1:]:
+        if math.dist(p, out[-1]) >= step:
+            out.append(p)
+    if len(out) > 1 and math.dist(out[0], out[-1]) < step * 0.5:
+        out.pop()
+    return out
+
+
+def inset_poly(points: Sequence[Point], d: float, miter: float = 2.5) -> list[Point]:
+    """A closed polygon moved in by `d`: each vertex along the bisector of its
+    two edges' inward normals, by d over the cosine of the half-turn, capped
+    at `miter` * d at a sharp corner. Either winding. A tone `d` inside the
+    line round it keeps clear of that line however the two wobble."""
+    n = len(points)
+    area = sum(points[i][0] * points[(i + 1) % n][1] - points[(i + 1) % n][0] * points[i][1]
+               for i in range(n)) / 2
+    sgn = 1 if area > 0 else -1
+
+    def normal(a: Point, b: Point) -> Point:
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy) or 1.0
+        return (-dy / length * sgn, dx / length * sgn)
+
+    out = []
+    for i in range(n):
+        p0, p1, p2 = points[i - 1], points[i], points[(i + 1) % n]
+        n1, n2 = normal(p0, p1), normal(p1, p2)
+        mx, my = n1[0] + n2[0], n1[1] + n2[1]
+        length = math.hypot(mx, my) or 1.0
+        mx, my = mx / length, my / length
+        cos = mx * n1[0] + my * n1[1]
+        dist = min(d / max(cos, 1e-6), miter * d)
+        out.append((p1[0] + mx * dist, p1[1] + my * dist))
+    return out
+
+
+def clip_half(points: Sequence[Point], keep: Callable[[Point], float]) -> list[Point]:
+    """The closed polygon cut to where keep(p) >= 0, keep being a signed
+    distance to a straight edge (Sutherland-Hodgman): [] when nothing is
+    left of it."""
+    out: list[Point] = []
+    n = len(points)
+    for i in range(n):
+        a, b = points[i], points[(i + 1) % n]
+        da, db = keep(a), keep(b)
+        if da >= 0:
+            out.append(a)
+        if (da >= 0) != (db >= 0):
+            t = da / (da - db)
+            out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+    return out

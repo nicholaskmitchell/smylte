@@ -13,16 +13,22 @@ Night: the same wall and bicycle under a street lamp at the right, its light
 falling in a cone onto the bicycle. Each finished task opens a flower lit by
 the lamp; everything done ties the ribbon; Start sends moths round the lamp;
 overdue work brings a cloud beside the moon, a second a step beyond it at more.
+
+Paper (the desk unit, drawn for ink): the same wall at midday. The ivy is a
+mid tone in one cell to each of its flowers, each giving way as its flower
+opens; the coping, the tyres and the saddle are solid, the basket's wicker a
+mid tone and the bicycle's shadow a light one. The flowers are paper inside
+their outline, with a solid heart.
 """
 from __future__ import annotations
 
 import math
 from datetime import date
 
-from ..pen import curve, line, loop, poly
+from ..pen import WOBBLE, curve, line, loop, poly
 from ..rng import Rng
 from ..scene import Sketch, SketchBuilder
-from ..state import DayState, Theme
+from ..state import Composition, DayState
 from . import _kit as k
 
 COPING = 60.0              # the wall's top
@@ -64,6 +70,7 @@ class Bicycle:
     id = 'bicycle'
     since = date(2026, 1, 1)
     until = None
+    PAPER = True
     JOINS = frozenset(frozenset(p) for p in (
         ('frame', 'wheel'), ('frame', 'saddle'), ('frame', 'bar'), ('rack', 'basket'),
         ('rack', 'frame'), ('rack', 'wheel'), ('wheel', 'ground'), ('flower', 'basket'),
@@ -71,11 +78,13 @@ class Bicycle:
         ('lamp', 'wall'),
     ))
 
-    def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
+    def render(self, state: DayState, theme: Composition, rng: Rng) -> Sketch:
         b = SketchBuilder(self.id, theme, rng)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))
+        elif theme == 'paper':
+            _paper(b, s, rng.fork('paper'))
         else:
             _night(b, s, rng.fork('night'))
         return b.build(state)
@@ -307,3 +316,102 @@ def _night(b: SketchBuilder, s: dict, r: Rng) -> None:
     _ribbon(b)
     _flowers(b, s, night=True)
     b.ambient(1.0, (('focus',),), _moths)
+
+
+# ── paper: the desk unit's composition, drawn for ink ───────────────────────
+
+SHADE_INSET = 3.6         # a tone keeps this far inside the lines round it
+# The ivy's tone is one cell to each of its flowers; neighbouring cells
+# overlap this much past their bisector, so no seam opens between them.
+IVY_OVERLAP = 2 * WOBBLE
+HEART_R = 1.4             # a flower's solid heart
+STEM_TO = 3.0             # on paper a basket flower's stem ends this far below the basket's top
+COPING_H = 3.4            # the coping, a solid band on the wall's top line
+# The bicycle's shadow on the pavement, a light tone under the ground line.
+SHADOW = ((24.0, GROUND + 3.0), (140.0, GROUND + 3.2), (136.0, GROUND + 7.4), (28.0, GROUND + 7.2))
+# `_bike`'s saddle (its corner is point 3) and `_ribbon`'s loop, from the bar's end.
+SADDLE = ((59.5, 96.0), (65, 93.6), (73, 94.6), (79.5, 97.2), (73, 99.2), (62, 99.4))
+RIBBON = ((0.0, 0.0), (-3.6, 3.8), (-2.6, 7.6), (0.2, 4.2))
+
+
+def _ivy_cells(s: dict) -> list:
+    """The ivy's tone, a cell to each flower in it: the clump SHADE_INSET
+    inside its line, cut to the side of each bisector nearer that flower
+    (IVY_OVERLAP/2 past it). Pairs of (polygon, the flower's reward index)."""
+    clump = k.inset_poly(k.outline_points(loop(*IVY_CLUMP)), SHADE_INSET)
+    spots = [(i, p) for i, (kind, p, _) in enumerate(s['flowers']) if kind == 'ivy']
+    out = []
+    for i, p in spots:
+        cell = clump
+        for j, q in spots:
+            if j == i:
+                continue
+            mx, my = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
+            dx, dy = p[0] - q[0], p[1] - q[1]
+            d = math.hypot(dx, dy)
+            cell = k.clip_half(cell, lambda c, mx=mx, my=my, dx=dx, dy=dy, d=d:
+                               ((c[0] - mx) * dx + (c[1] - my) * dy) / d + IVY_OVERLAP / 2)
+            if len(cell) < 3:
+                break
+        if len(cell) >= 3:
+            out.append((cell, i))
+    return out
+
+
+def _tyre_halves(cx: float, cy: float, r0: float, r1: float, n: int = 10) -> list:
+    """A tyre's band between radii r0 and r1, as two half rings (a solid is
+    one polygon, so a ring is two)."""
+    out = []
+    for a0 in (0.0, math.pi):
+        outer = [(cx + r1 * math.cos(a0 + math.pi * j / n), cy + r1 * math.sin(a0 + math.pi * j / n))
+                 for j in range(n + 1)]
+        inner = [(cx + r0 * math.cos(a0 + math.pi * j / n), cy + r0 * math.sin(a0 + math.pi * j / n))
+                 for j in range(n, -1, -1)]
+        m = len(outer)
+        out.append(loop(*outer, *inner, corners=(0, m - 1, m, 2 * m - 1)))
+    return out
+
+
+def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
+    """The day at midday, drawn for ink: the ivy in the mid tone, each cell of
+    it giving way to its flower; the coping, the tyres and the saddle solid;
+    the basket wicker in the mid tone; the flowers paper with a solid heart;
+    no wash, no boil, no ambient, no weather (the desk unit pins the hour to
+    noon and shows no overdue work)."""
+    # A smaller disc than the day's, the same reach: paper between ring and rays.
+    k.sun(b, r.fork('sun-n'), 82.0, 16.0, 4.8, when=(k.MIDDAY,), ray_gap=4.4, ray_len=3.0)
+    for cell, i in _ivy_cells(s):
+        b.shade(poly(*cell), 'mid', when=(('unlit', i),), part='ivy')
+    c = COPING
+    b.solid(loop((0.5, c - COPING_H), (60, c - COPING_H + 0.3), (120, c - COPING_H), (159.5, c - COPING_H + 0.2),
+                 (159.5, c + 0.4), (120, c + 0.4), (60, c + 0.7), (0.5, c + 0.4), corners=(0, 3, 4, 7)),
+            part='wall')
+    b.shade(poly(*SHADOW), 'light', part='ground')
+    _wall(b, night=False)
+    _ivy(b)
+    _ground(b)
+    # Black tyres, between each tyre's line and its rim's; the back one is
+    # let down by overdue work, as by day.
+    for (cx, cy), when in ((REAR, (('calm',),)), (FRONT, ())):
+        for half in _tyre_halves(cx, cy, RIM + 0.5, TYRE - 0.5):
+            b.solid(half, when=when, part='wheel')
+    x0, y0, x1, y1 = BASKET
+    j = SHADE_INSET
+    b.shade(poly((x0 + j, y0 + 5.3 + j), (x1 - j, y0 + 5.4 + j), (x1 - j, y1 - j), (x0 + j, y1 - j)),
+            'mid', part='basket')
+    b.solid(loop(*SADDLE, corners=(3,)), part='saddle')
+    _bike(b)
+    # Everything done: the ribbon's loop solid.
+    bx, by = BAR_END
+    b.solid(loop(*((bx + u, by + v) for u, v in RIBBON), corners=(0,)), when=(('allDone',),), part='ribbon')
+    _ribbon(b)
+    for i, (kind, (x, y), turn) in enumerate(s['flowers']):
+        when = (('reward', i), PLANNED)
+        part = f'flower:{i}'
+        b.filled(_flower(x, y, turn), when=when, part=part, paper='light')
+        b.solid(k.ring(x, y, HEART_R, 7), when=when, part=part)
+        if kind == 'basket' and y > 80:
+            b.line(line((x, y + FLOWER_R - 0.6), (x + 0.3, BASKET[1] + STEM_TO)), when=when, part=part)
+            b.anchor(i, x, BASKET[1])
+        else:
+            b.anchor(i, x, y)

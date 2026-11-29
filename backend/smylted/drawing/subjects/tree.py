@@ -421,7 +421,8 @@ def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
     wash, no boil, no ambient (the desk unit pins the hour to noon)."""
     side = _shade_side(s)
     # Over the lit side; the bird keeps to the right shoulder, clear of either.
-    k.sun(b, r.fork('sun-n'), 148 if side < 0 else 16, 16, 5.4, when=(k.MIDDAY,))
+    k.sun(b, r.fork('sun-n'), 148 if side < 0 else 16, 16, 4.4, when=(k.MIDDAY,),
+          ray_gap=4.4, ray_len=3.0)
     outer, inner = _crown_shade(s)
     b.shade(poly(*outer, *reversed(inner)), 'light', part='canopy')
     b.shade(_pot_shade(s), 'mid', part='pot')

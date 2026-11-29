@@ -305,7 +305,7 @@ def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
     """The day at midday, drawn for ink: tone where the hedge and the basket
     have mass, no wash, no boil, no ambient (the desk unit pins the hour to
     noon)."""
-    k.sun(b, r.fork('sun-n'), 84, 16, 6.0, when=(k.MIDDAY,))
+    k.sun(b, r.fork('sun-n'), 84, 16, 5.0, when=(k.MIDDAY,), ray_gap=4.4, ray_len=3.0)
     top, corners = _hedge_top(r.fork('hedge'))
     x1 = HEDGE[1]
     g = GROUND - SHADE_INSET

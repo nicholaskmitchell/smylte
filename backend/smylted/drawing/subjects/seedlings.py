@@ -14,6 +14,12 @@ the light, and the buds are lit by it; the window is dark, the moon in a pane
 and stars beside it. Start makes the flame flicker; everything done brings the
 can and a soft light along the sill; nothing planned and overdue work are as
 by day.
+
+Paper (the desk unit, drawn for ink): the same sill at midday. The side panes'
+glass is a light tone, the middle pane, where the sun is, all glare; the pots
+are a mid tone under their bands. The buds are solid with a glint. Everything
+done sets the can down, its body a light tone; a day with nothing planned
+leaves the packet, a light tone under its band.
 """
 from __future__ import annotations
 
@@ -23,7 +29,7 @@ from datetime import date
 from ..pen import curve, ellipse, line, loop, poly
 from ..rng import Rng
 from ..scene import Sketch, SketchBuilder
-from ..state import DayState, Theme
+from ..state import Composition, DayState
 from . import _kit as k
 
 WIN = (12.0, 8.0, 148.0, 68.0)
@@ -47,17 +53,20 @@ class WindowsillSeedlings:
     id = 'seedlings'
     since = date(2026, 1, 1)
     until = None
+    PAPER = True
     JOINS = frozenset(frozenset(p) for p in (
         ('pot', 'sill'), ('pot', 'soil'), ('stem', 'soil'), ('stem', 'leaf'), ('stem', 'bud'),
         ('window', 'muntin'), ('sun', 'window'), ('packet', 'sill'), ('packet', 'pot'),
         ('can', 'sill'), ('cup', 'sill'), ('flame', 'cup'), ('fallen', 'sill'),
     ))
 
-    def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
+    def render(self, state: DayState, theme: Composition, rng: Rng) -> Sketch:
         b = SketchBuilder(self.id, theme, rng)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))
+        elif theme == 'paper':
+            _paper(b, s, rng.fork('paper'))
         else:
             _night(b, s, rng.fork('night'))
         return b.build(state)
@@ -311,3 +320,64 @@ def _night(b: SketchBuilder, s: dict, r: Rng) -> None:
         k.glow_dot(b, x, y, GLOW_R, halo=11, when=(('reward', i), *PLANNED), part=f'bud:{i}')
         b.anchor(i, ax, ay)
     b.ambient(1.0, (('focus',),), lambda f, child: _flame(child, tx, (1, 2, 0, 2, 1, 0)[f]))
+
+
+# ── paper: the desk unit's composition, drawn for ink ───────────────────────
+
+SHADE_INSET = 3.6         # a tone keeps this far inside the lines round it
+SMALL_INSET = 3.0         # and inside a small thing (the can, the packet)
+
+
+def _paper_packet_at(s: dict):
+    """The seed packet's frame, as `_packet` draws it: (u, v) along its foot
+    and up its side to a point on the page."""
+    cx = s['pots'][2]
+    w, h, a = 14.0, 20.0, math.radians(12)
+    ca, sa = math.cos(a), math.sin(a)
+    top_y = SILL - h * ca
+    bx = cx + _half(top_y) + h * sa
+    foot = (bx, SILL)
+    up, along = (-sa, -ca), (ca, -sa)
+
+    def at(u: float, v: float):
+        return (foot[0] + along[0] * u + up[0] * v, foot[1] + along[1] * u + up[1] * v)
+    return at
+
+
+def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
+    """The day at midday, drawn for ink: tone where the sill has mass, no
+    wash, no boil, no ambient (the desk unit pins the hour to noon)."""
+    x0, y0, x1, y1 = WIN
+    i = SHADE_INSET
+    edges = (x0, *MUNTINS, x1)
+    # The glass, but for the middle pane the sun is in: that one is all glare.
+    for j in (0, 2):
+        b.shade(poly((edges[j] + i, y0 + i), (edges[j + 1] - i, y0 + i), (edges[j + 1] - i, y1 - i),
+                     (edges[j] + i, y1 - i)), 'light', part='window')
+    # The desk's paper sun: the day's centre, a smaller disc, paper between ring and rays.
+    k.sun(b, r.fork('sun-n'), 78, 26, 3.0, when=(k.MIDDAY,), ray_gap=4.4, ray_len=2.4, rays=5)
+    _window(b)
+    _sill(b)
+    # The pots, terracotta under their bands: the mid tone.
+    for cx in s['pots']:
+        ya, yb = BAND + i, SILL - i
+        b.shade(poly((cx - _half(ya) + i, ya), (cx + _half(ya) - i, ya),
+                     (cx + _half(yb) - i, yb), (cx - _half(yb) + i, yb)), 'mid', part='pot')
+    _pots(b, s)
+    _seedlings(b, s)
+    # Everything done: the can, its body a light tone.
+    top = SILL - 13
+    j = SMALL_INSET
+    b.shade(poly((142.6, SILL - j), (143.2, top + j), (147.6, top + j), (148.2, SILL - j)),
+            'light', when=(('allDone',),), part='can')
+    _can(b)
+    # Nothing planned: the packet, a light tone under its band.
+    at = _paper_packet_at(s)
+    b.shade(poly(at(j, j), at(14.0 - j, j), at(14.0 - j, 15.0 - j), at(j, 15.0 - j)), 'light',
+            when=(('nothingPlanned',),), part='packet')
+    _packet(b, s)
+    # The buds, solid with a glint (a hatched round head reads as a button);
+    # no eye: the glint is the light in it.
+    for n, ((x, y), (ax, ay)) in enumerate(s['buds']):
+        b.filled(_bud(x, y), when=(('reward', n), *PLANNED), part=f'bud:{n}', paper='glint')
+        b.anchor(n, ax, ay)

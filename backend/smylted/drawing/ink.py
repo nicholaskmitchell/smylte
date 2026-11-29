@@ -22,8 +22,8 @@ The coral fills (`accent` marks) keep the owner's 17 Nov rule
 (docs/fieldnotes-gaps.md): a fill HATCH_FROM units across or more prints in the
 mid tone inside its ink outline; a smaller one prints solid; a round reward
 marked paper='glint' (a fruit) prints solid with a spot of paper in it; a fill
-marked paper='light' (a note pinned to the wall) prints as paper inside its
-outline, at any size.
+marked paper='light' (a note, a flower, a lily, a roll) prints as paper inside
+its outline, at any size.
 
 In 4-grey (levels 0 paper, 1 light, 2 dark, 3 ink) a tone is flat instead of
 hatched: light and the paper='light' fills are level 1, mid and every other

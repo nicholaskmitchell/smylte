@@ -16,6 +16,12 @@ on the ground in front of it. Each finished task lights a firefly above the
 canes; everything done hangs a lantern from the middle wigwam's tie; Start
 sets the hedgehog sniffing; overdue work brings a cloud beside the moon, a
 second beyond it at more.
+
+Paper (the desk unit, drawn for ink): the same patch at midday. The bed's
+boards are a light tone under a solid band of soil (three turned ridges when
+nothing is planned), the trowel's handle is solid and the basket's wicker a mid
+tone. The tomatoes are solid with a glint; there is no weather, since the desk
+shows no overdue work.
 """
 from __future__ import annotations
 
@@ -26,7 +32,7 @@ from functools import cache
 from ..pen import PEN, WOBBLE, Stroke, curve, ellipse, line, loop, poly
 from ..rng import Rng
 from ..scene import Sketch, SketchBuilder
-from ..state import DayState, Theme
+from ..state import Composition, DayState
 from . import _kit as k
 
 # The fence across the back: its posts (middles), their tops and feet, and
@@ -90,6 +96,7 @@ class VegetablePatch:
     id = 'vegpatch'
     since = date(2026, 1, 1)
     until = None
+    PAPER = True
     JOINS = frozenset(frozenset(p) for p in (
         ('cane', 'tie'), ('cane', 'soil'), ('cane', 'rail'), ('cane', 'post'),
         ('vine', 'cane'), ('vine', 'tie'), ('vine', 'soil'), ('vine', 'rail'), ('vine', 'post'),
@@ -99,11 +106,13 @@ class VegetablePatch:
         ('lantern', 'tie'), ('lantern', 'cane'), ('nose', 'hedgehog'),
     ))
 
-    def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
+    def render(self, state: DayState, theme: Composition, rng: Rng) -> Sketch:
         b = SketchBuilder(self.id, theme, rng)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))
+        elif theme == 'paper':
+            _paper(b, s, rng.fork('paper'))
         else:
             _night(b, s, rng.fork('night'))
         return b.build(state)
@@ -539,3 +548,65 @@ def _night(b: SketchBuilder, s: dict, r: Rng) -> None:
                    part=f'firefly:{i}', glass=False)
         b.anchor(i, x, y)
     b.ambient(1.0, (('focus',),), lambda f, child: _nose(child, (0, 1, 2, 1, 0, 2)[f]))
+
+
+# ── paper: the desk unit's composition, drawn for ink ───────────────────────
+
+SHADE_INSET = 3.6         # a tone keeps this far inside the lines round it
+BED_INSET = 3.0           # the bed's tone, a little nearer its boards' lines
+SOIL_SINK = 0.3           # the soil's solid runs this far under the soil's line
+# `_trowel`'s handle, (along, across) its axis, and `_basket`'s sides, rim and foot.
+TROWEL_HANDLE = ((12.6, -1.5), (19.4, -1.6), (19.4, 1.6), (12.6, 1.5))
+BASKET_BOX = (13.0, 49.0, 183.0, 196.5)
+
+
+def _trowel_at(u: float, v: float):
+    """A point on the trowel, as `_trowel` places it: u up its axis, v across."""
+    a = math.radians(32)
+    base = (141.0, _soil_y(141.0) + 1.0)
+    return (base[0] + u * math.sin(a) + v * math.cos(a), base[1] - u * math.cos(a) + v * math.sin(a))
+
+
+def _soil_solid(top: list, corners: tuple = ()):
+    """The soil as a solid: along its surface `top`, left to right, and back
+    along the bed's top edge, under the bed's line."""
+    x0, x1 = top[0][0], top[-1][0]
+    base = BED_TOP + 0.4
+    n = len(top)
+    return loop(*top, (x1, base), (x0, base), corners=(0, *corners, n - 1, n, n + 1))
+
+
+def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
+    """The day at midday, drawn for ink: the bed's boards in the light tone
+    under a solid band of soil, the trowel's handle solid, the basket wicker
+    in the mid tone; no wash, no boil, no ambient, no weather (the desk unit
+    pins the hour to noon and shows no overdue work)."""
+    # A smaller disc than the day's, the same reach: paper between ring and rays.
+    k.sun(b, r.fork('sun-n'), 126, 14, 4.4, when=(k.MIDDAY,), rays=5, ray_gap=4.6, ray_len=3.0)
+    x0, x1 = BED
+    i = BED_INSET
+    b.shade(poly((x0 + i, BED_TOP + i), (x1 - i, BED_TOP + i), (x1 - i, BED_FOOT - i), (x0 + i, BED_FOOT - i)),
+            'light', part='bed')
+    # The soil: heaped when planned, three turned ridges when not.
+    xs = [x0 + 0.5, *range(16, 146, 10), x1 - 0.5]
+    b.solid(_soil_solid([(x, _soil_y(x) + SOIL_SINK) for x in xs]), when=PLANNED, part='soil')
+    xs = [x0 + (x1 - x0) * j / 12 for j in range(13)]
+    b.solid(_soil_solid([(x, _ridge_y(x) + SOIL_SINK) for x in xs], corners=(4, 8)),
+            when=(('nothingPlanned',),), part='soil')
+    _fence(b, s)
+    _bed(b)
+    _trowel(b)
+    b.solid(loop(*(_trowel_at(u, v) for u, v in TROWEL_HANDLE), corners=(0, 1, 2, 3)), part='trowel')
+    _wigwams(b, s, night=False)
+    # Everything done: the basket of tomatoes, its body wicker in the mid tone.
+    bx0, bx1, rim, foot = BASKET_BOX
+    j = SHADE_INSET
+    b.shade(poly((bx0 + j, rim + j), (bx1 - j, rim + j), (bx1 - 3 - j * 0.8, foot - j * 0.6),
+                 (bx0 + 3 + j * 0.8, foot - j * 0.6)), 'mid', when=(('allDone',),), part='basket')
+    _basket(b)
+    for n, ((x, y), stalk, (ax, ay)) in enumerate(s['slots']):
+        when = (('reward', n), *PLANNED)
+        if stalk is not None:
+            b.line(stalk, when=when, part='vine')
+        k.fruit(b, x, y, TOMATO_R, when=when, part=f'tomato:{n}')
+        b.anchor(n, ax, ay)

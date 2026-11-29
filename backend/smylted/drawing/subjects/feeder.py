@@ -17,6 +17,11 @@ its light the night's own; an owl sits on the branch near the tip. Each
 finished task brings a moth to the lamp's light; everything done turns the
 owl's eyes coral; Start turns its head; overdue work brings a cloud beside the
 moon, a second at more.
+
+Paper (the desk unit, drawn for ink): the same branch and feeder at midday.
+The roof and the opening are solid, so the feeder reads as a little house; the
+birds are hatched inside their outlines. Everything done heaps seed in the
+bottom of the opening, paper under the dark, and leaves husks on the ground.
 """
 from __future__ import annotations
 
@@ -26,7 +31,7 @@ from datetime import date
 from ..pen import PEN, WOBBLE, curve, line, loop, poly
 from ..rng import Rng
 from ..scene import Sketch, SketchBuilder
-from ..state import DayState, Theme
+from ..state import Composition, DayState
 from . import _kit as k
 
 GROUND = 168.0
@@ -67,6 +72,7 @@ class BirdFeeder:
     id = 'feeder'
     since = date(2026, 1, 1)
     until = None
+    PAPER = True
     JOINS = frozenset(frozenset(p) for p in (
         ('branch', 'twig'), ('twig', 'leaf'), ('branch', 'leaf'), ('cord', 'branch'),
         ('cord', 'feeder'), ('dowel', 'feeder'), ('heap', 'feeder'),
@@ -75,11 +81,13 @@ class BirdFeeder:
         ('owl', 'branch'), ('owlhead', 'owl'),
     ))
 
-    def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
+    def render(self, state: DayState, theme: Composition, rng: Rng) -> Sketch:
         b = SketchBuilder(self.id, theme, rng)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))
+        elif theme == 'paper':
+            _paper(b, s, rng.fork('paper'))
         else:
             _night(b, s, rng.fork('night'))
         return b.build(state)
@@ -377,3 +385,56 @@ def _night(b: SketchBuilder, s: dict, r: Rng) -> None:
         # carry no condition of their own.
         _head(s, (-1, 0, 1, 1, 0, -1)[frame], child, (), 'owlhead', coral=False)
     b.ambient(1.0, (('focus',),), turn)
+
+
+# ── paper: the desk unit's composition, drawn for ink ───────────────────────
+
+HOLE_INK = 6.4            # the opening, solid: the day's ring (6) and its half pen
+# Everything done: the seed heaped in the bottom of the opening, paper under a
+# dark gap, (dx, dy) from the opening's centre, left to right; its two ends on
+# the ring.
+HEAP = ((-4.8, 3.4), (-2.4, 1.9), (0.0, 1.4), (2.4, 1.9), (4.8, 3.4))
+HEAP_RIM = (144.7, 125.0, 105.0, 90.0, 75.0, 55.0, 35.3)   # the ring under it, degrees
+
+
+def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
+    """The day at midday, drawn for ink: `_scene` with the roof and the
+    opening solid, so the feeder reads as a house; no wash, no boil, no
+    ambient (the desk unit pins the hour to noon), no overdue weather."""
+    # The day's sun, a smaller disc: paper between ring and rays, the same reach.
+    k.sun(b, r.fork('sun-n'), 74, 12, 4.0, when=(k.MIDDAY,), rays=5, ray_gap=4.4, ray_len=2.4)
+    b.line(s['branch'], part='branch')
+    for i, t in enumerate(s['twigs']):
+        b.line(t, part=f'twig:{i}')
+    for i, ((x, y), length, a) in enumerate(s['leaves']):
+        k.draw_leaf(b, x, y, length, a, part=f'leaf:{i}')
+    b.line(line((FX, 47.6), (FX, APEX + 0.6)), part='cord')
+    roof, box, _, tray = _feeder_strokes()
+    b.solid(roof, part='feeder')                  # the roof alone, no outline over it
+    b.line(box, part='feeder')
+    b.line(tray, part='feeder')
+    b.line(line((DOWEL[0], DOWEL_Y), (DOWEL[1], DOWEL_Y + 0.3)), part='dowel')
+    b.line(s['ground'], part='ground')
+    for x, y in SEEDS:
+        b.line(line((x - 0.5, y), (x + 0.5, y + 0.2)), when=PLANNED, part='seed')
+    # The opening, dark: whole until everything is done, then over the heap.
+    hx, hy, hr = HOLE
+    b.solid(k.ring(hx, hy, HOLE_INK, 10), when=(('notAllDone',),), part='feeder')
+    done = (('allDone',),)
+    heap = [(hx + dx, hy + dy) for dx, dy in HEAP]
+    a0 = math.atan2(heap[-1][1] - hy, heap[-1][0] - hx)
+    a1 = math.atan2(heap[0][1] - hy, heap[0][0] - hx) - 2 * math.pi
+    gap = [(hx + HOLE_INK * math.cos(a0 + (a1 - a0) * t / 6), hy + HOLE_INK * math.sin(a0 + (a1 - a0) * t / 6))
+           for t in range(7)]
+    b.solid(loop(*gap, *heap[1:4], corners=(0, 6)), when=done, part='feeder')
+    b.line(curve(*[(hx + hr * math.cos(math.radians(a)), hy + hr * math.sin(math.radians(a))) for a in HEAP_RIM]),
+           when=done, part='feeder')
+    for x, y in HUSKS:
+        b.line(curve((x - 1.7, y - 0.6), (x, y + 0.7), (x + 1.7, y - 0.6)), when=done, part='husk')
+    for n, (x, y, facing) in enumerate(s['slots']()):
+        when = (('reward', n), *PLANNED)
+        body, marks = _bird(x, y, facing)
+        b.filled(body, when=when, part=f'bird:{n}')
+        for m in marks:
+            b.line(m, when=when, part=f'bird:{n}')
+        b.anchor(n, x, y)

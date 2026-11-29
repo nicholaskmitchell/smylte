@@ -13,6 +13,12 @@ Night: the same kite tethered under the moon, whose glow is the light. Each
 finished task hangs a lit lantern on the tail; everything done lights the
 whole tail and a lamp on the post; overdue work brings a cloud beside the
 moon, a second a step beyond it at more.
+
+Paper (the desk unit, drawn for ink): the same kite at midday, two opposite
+quarters solid, the post solid and the grass under the crest a light tone. The
+bows are hatched; everything done lifts the kite above two clouds; with nothing
+planned it lies in the grass, the same two quarters solid, and the grass tone
+gives way to it and its string.
 """
 from __future__ import annotations
 
@@ -22,7 +28,7 @@ from datetime import date
 from ..pen import curve, line, loop, poly
 from ..rng import Rng
 from ..scene import Sketch, SketchBuilder
-from ..state import DayState, Theme
+from ..state import Composition, DayState
 from . import _kit as k
 
 HILL = ((1.0, 150.0), (36.0, 139.0), (70.0, 132.0), (116.0, 136.5), (159.0, 146.0))
@@ -55,6 +61,7 @@ class Kite:
     id = 'kite'
     since = date(2026, 1, 1)
     until = None
+    PAPER = True
     JOINS = frozenset(frozenset(p) for p in (
         ('kite', 'spar'), ('kite', 'string'), ('kite', 'tail'), ('string', 'post'),
         ('post', 'hill'), ('post', 'rail'), ('bow', 'tail'), ('lantern', 'tail'),
@@ -64,11 +71,13 @@ class Kite:
         ('sun', 'hill'), ('string', 'hill'),
     ))
 
-    def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
+    def render(self, state: DayState, theme: Composition, rng: Rng) -> Sketch:
         b = SketchBuilder(self.id, theme, rng)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))
+        elif theme == 'paper':
+            _paper(b, s, rng.fork('paper'))
         else:
             _night(b, s, rng.fork('night'))
         return b.build(state)
@@ -305,3 +314,66 @@ def _night(b: SketchBuilder, s: dict, r: Rng) -> None:
         k.glow_dot(b, *p, LANTERN_R, halo=11, when=(('reward', i), *PLANNED), part=f'lantern:{i}')
         b.anchor(i, *p)
     b.ambient(1.0, (('focus',),), _streaks)
+
+
+# ── paper: the desk unit's composition, drawn for ink ───────────────────────
+
+GRASS_CLEAR = 3.6         # the grass tone keeps this far from the hill line and the post
+GRASS_DEPTH = 2.0         # and is at least this deep where it shows
+
+
+def _paper_post(hill: list):
+    """The post as a solid, the outline `_ground` draws closed at its foot."""
+    foot = _hill_y(POST_X, hill)
+    return poly((POST_X - 2.4, foot + 1.2), (POST_X - 2.3, POST_TOP), (POST_X + 2.7, POST_TOP + 0.2),
+                (POST_X + 2.6, foot + 1.0))
+
+
+def _paper_grass(s: dict) -> list:
+    """The grass under the crest: the day's grass blob below the hill line,
+    clear of it and of the post."""
+    hill = s['hill']
+    blob = k.samples(s['grass'], step=0.5)
+    ink = k.samples(curve(*HILL), step=0.5) + k.samples(_paper_post(hill), step=0.5)
+
+    def span(x: float):
+        e = k.extent(blob, x)
+        return (_hill_y(x, hill), e[1]) if e else None
+    return k.tone_runs(ink, 10.0, 150.0, span, clear=GRASS_CLEAR, min_depth=GRASS_DEPTH)
+
+
+def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
+    """The day at midday, drawn for ink: the kite in two solid quarters, the
+    post solid, the grass a light tone under the crest; no wash, no boil, no
+    ambient, no overdue weather."""
+    hill = s['hill']
+    b.line(curve(*HILL), part='hill')
+    b.solid(_paper_post(hill), part='post')
+    b.line(line((POST_X - 13, 125.4), (POST_X - 2.4, 125)), part='rail')
+    # The grass, only while the kite flies: on a day with nothing planned the
+    # kite and its slack string lie in it.
+    for pts in _paper_grass(s):
+        b.shade(poly(*pts), 'light', when=PLANNED, part='hill')
+    k.sun(b, r.fork('sun-n'), 62, 14, 4.8, when=(k.MIDDAY,), ray_gap=4.4, ray_len=3.0)
+    for i, (x, y, w) in enumerate(ABOVE_CLOUDS, start=1):
+        k.cloud(b, x, y, w, when=(('allDone',),), part=f'cloud:{i}')
+    # Two opposite quarters solid, up to the spars and the edges (no inset:
+    # measured, an inset leaves paper slivers inside the line).
+    top, right, bottom, left = s['corners']
+    cross = (top[0], left[1])
+    for tri in ((top, cross, left), (cross, right, bottom)):
+        b.solid(poly(*tri), when=PLANNED, part='kite')
+    _flying(b, s)
+    # Nothing planned: the grounded kite, the same two quarters solid.
+    cx = 112.0
+    cy = _hill_y(cx, hill) + 12.5
+    a = math.atan2(_hill_y(cx + 10, hill) - _hill_y(cx - 10, hill), 20)
+    tip, up, head, down = k.rotate(((cx - 16, cy), (cx + 4, cy - 6.5), (cx + 16, cy), (cx + 4, cy + 6.5)),
+                                   (cx, cy), a)
+    knot = k.rotate([(cx + 4, cy)], (cx, cy), a)[0]
+    for tri in ((tip, up, knot), (head, down, knot)):
+        b.solid(poly(*tri), when=(('nothingPlanned',),), part='kite')
+    _grounded(b, s)
+    for i, (p, turn) in enumerate(s['slots']):
+        b.filled(_bow(p, turn), when=(('reward', i), *PLANNED), part=f'bow:{i}')
+        b.anchor(i, *p)

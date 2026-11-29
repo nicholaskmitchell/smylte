@@ -9,11 +9,12 @@ never turns into a black block. A smaller fill stays solid ink.
 A round reward marked paper='glint' (a fruit) stays solid at any size, with a
 spot of paper left in it so it reads as round and shiny: the owner's choice
 was "small ones like fruit stay solid with a paper glint", and a disc with a
-glint reads as fruit where a hatched disc reads as a button. Only the light
-compositions are ever printed, so in practice that is the tree's fruit. A
-fill marked paper='light' (a note) prints as paper inside its ink outline on
-the 1-bit panel and in the light tone on the 4-grey one, at any size, so it
-never reads as a ticked box.
+glint reads as fruit where a hatched disc reads as a button. The glint marks
+the tree's and the vegetable patch's fruit, the tent's cones, the seedlings'
+buds and the tidepool's anemones. A fill marked paper='light' (a note, a
+flower, a lily, a roll) prints as paper inside its ink outline on the 1-bit
+panel and in the light tone on the 4-grey one, at any size, so it never reads
+as a ticked box.
 
 Every reward fill that is showing keeps a ring of paper `REWARD_RING_PX` wide
 round its outline: no tone or shade of the scene is drawn there, nor any of

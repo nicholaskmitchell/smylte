@@ -15,6 +15,12 @@ glow is the light. Each finished task sends up a coral ember, the first few
 fanning out from above the fire; Start makes the flames flicker; everything
 done lights the tent's door from inside; overdue work brings a cloud beside
 the moon, a second a step beyond it at more.
+
+Paper (the desk unit, drawn for ink): the same clearing at midday, without
+the clearing's wash. The pines are a mid tone on solid trunks, the doorway and
+the stove are solid, and the packed bundle of a day with nothing planned is a
+mid tone; the boots stand either side of the door with paper above them. The
+cones are solid with a glint, without their scales.
 """
 from __future__ import annotations
 
@@ -24,7 +30,7 @@ from datetime import date
 from ..pen import PEN, WOBBLE, curve, line, loop, poly
 from ..rng import Rng
 from ..scene import Sketch, SketchBuilder
-from ..state import DayState, Theme
+from ..state import Composition, DayState
 from . import _kit as k
 
 GROUND = ((0.0, 153.4), (40.0, 151.2), (84.0, 150.4), (124.0, 151.0), (160.0, 154.2))
@@ -81,6 +87,7 @@ class Tent:
     id = 'tent'
     since = date(2026, 1, 1)
     until = None
+    PAPER = True
     JOINS = frozenset(frozenset(p) for p in (
         ('pine', 'trunk'), ('trunk', 'ground'), ('tent', 'ground'), ('tent', 'door'),
         ('door', 'ground'), ('guy', 'tent'), ('guy', 'peg'), ('guy', 'ground'),
@@ -88,11 +95,13 @@ class Tent:
         ('bundle', 'ground'), ('fire', 'ground'), ('boots', 'ground'),
     ))
 
-    def render(self, state: DayState, theme: Theme, rng: Rng) -> Sketch:
+    def render(self, state: DayState, theme: Composition, rng: Rng) -> Sketch:
         b = SketchBuilder(self.id, theme, rng)
         s = _structure(rng.fork('scene'))
         if theme == 'light':
             _day(b, s, rng.fork('day'))
+        elif theme == 'paper':
+            _paper(b, s, rng.fork('paper'))
         else:
             _night(b, s, rng.fork('night'))
         return b.build(state)
@@ -387,3 +396,98 @@ def _night(b: SketchBuilder, s: dict, r: Rng) -> None:
                    glass=False)
         b.anchor(i, x, y)
     b.ambient(1.0, (('focus',),), lambda f, child: _fire(child, (1, 2, 0, 2, 1, 0)[f]))
+
+
+# ── paper: the desk unit's composition, drawn for ink ───────────────────────
+
+PINE_INSET = 3.0          # the pines' tone keeps this far inside their zigzag
+DOOR_INSET = 0.9          # the doorway's solid, just inside its lines
+BOOTS_APART = 3.0         # on paper the boots stand this far either side of the door's middle
+BOOT_GAP = 2.8            # paper between the boots' tops and the doorway's solid
+BUNDLE = (36.0, 66.0)     # `_bundle`'s ends
+BUNDLE_INSET = 2.6
+
+
+def _door_opening(s: dict, cut: float | None = None) -> list:
+    """The doorway as a polygon: its left edge, the ground, and the flap's
+    curve back up, DOOR_INSET inside them; with `cut`, only what is above
+    that height."""
+    left = s['door'][0].points                       # DOOR_TOP, the left foot
+    flap = k.outline_points(s['door'][1], step=2.0)  # DOOR_TOP down to the right foot
+    pts = [left[0], left[1], *reversed(flap)]
+    if math.dist(pts[-1], pts[0]) < 0.5:
+        pts.pop()
+    pts = k.inset_poly(pts, DOOR_INSET)
+    if cut is not None:
+        pts = k.clip_half(pts, lambda p: cut - p[1])
+    return pts
+
+
+def _paper_boots(g) -> list:
+    """Everything done: the boots in the doorway, as `_boots` draws them but
+    BOOTS_APART either side of its middle, so in ink they read as two."""
+    out = []
+    for facing in (-1, 1):
+        hx = DOOR_TOP[0] + facing * BOOTS_APART
+        foot = g(hx) + 0.4
+        top = foot - 7.0
+
+        def p(dx: float, y: float, hx=hx, facing=facing):
+            return (hx + facing * dx, y)
+
+        out.append(line(p(0.0, foot), p(0.0, top), p(3.6, top), p(3.6, foot - 3.2), p(6.0, foot - 2.2),
+                        p(6.0, foot)))
+    return out
+
+
+def _paper(b: SketchBuilder, s: dict, r: Rng) -> None:
+    """The day at midday, drawn for ink: the pines in the mid tone on solid
+    trunks, the doorway solid, the stove solid; no clearing wash, no boil, no
+    ambient, no weather (the desk unit pins the hour to noon and shows no
+    overdue work)."""
+    # A smaller disc than the day's, the same reach: paper between ring and rays.
+    k.sun(b, r.fork('sun-n'), 82, 20, 4.4, when=(k.MIDDAY,), ray_gap=4.4, ray_len=2.6)
+    for i, pine in enumerate(s['pines']):
+        b.shade(poly(*k.inset_poly(pine.points, PINE_INSET)), 'mid', part=f'pine:{i}')
+    b.line(curve(*GROUND), part='ground')
+    for i, (pine, trunk) in enumerate(zip(s['pines'], s['trunks'])):
+        b.line(pine, part=f'pine:{i}')
+        (a0, a1), (b0, b1) = trunk[0].points, trunk[1].points
+        b.solid(poly(a0, b0, b1, a1), part=f'trunk:{i}')
+        for t in trunk:
+            b.line(t, part=f'trunk:{i}')
+    # The doorway is dark; with everything done it stops above the boots.
+    g = s['g']
+    foot = g(DOOR_TOP[0]) + 0.4
+    b.solid(poly(*_door_opening(s)), when=(*PLANNED, ('notAllDone',)), part='door')
+    b.solid(poly(*_door_opening(s, foot - 7.0 - BOOT_GAP)), when=(('allDone',),), part='door')
+    for st in s['slopes']:
+        b.line(st, when=PLANNED, part='tent')
+    for st in s['door']:
+        b.line(st, when=PLANNED, part='door')
+    for guy, peg in zip(s['guys'], s['pegs']):
+        b.line(guy, when=PLANNED, part='guy')
+        b.line(peg, when=PLANNED, part='peg')
+    # Nothing planned: the packed tent's roll in the mid tone.
+    x0, x1 = BUNDLE
+    bf = g((x0 + x1) / 2) + 0.4
+    top = bf - 11.0
+    j = BUNDLE_INSET
+    b.shade(poly((x0 + 3 + j * 0.4, bf - j), (x0 + j, bf - 5.5), (x0 + 3 + j * 0.4, top + j),
+                 (x1 - 3 - j * 0.4, top + j), (x1 - j, bf - 5.5), (x1 - 3 - j * 0.4, bf - j)),
+            'mid', when=(('nothingPlanned',),), part='bundle')
+    _bundle(b, s)
+    # The stove, solid (its knob would not show); the pot on it in line.
+    sx0, sx1, stop = STOVE
+    b.solid(poly((sx0, g(sx0) + 0.4), (sx0, stop), (sx1, stop), (sx1, g(sx1) + 0.4)), part='stove')
+    b.line(s['stove'], part='stove')
+    for st in s['pot']:
+        b.line(st, part='pot')
+    for boot in _paper_boots(g):
+        b.solid(poly(*boot.points), when=(('allDone',),), part='boots')
+        b.line(boot, when=(('allDone',),), part='boots')
+    # The cones, solid with a glint; their scales would not show in ink.
+    for i, ((x, y), a) in enumerate(s['cones']()):
+        body, _ = _cone(x, y, a)
+        b.filled(body, when=(('reward', i), *PLANNED), part=f'cone:{i}', paper='glint')
+        b.anchor(i, x, max(p[1] for p in body.points))
