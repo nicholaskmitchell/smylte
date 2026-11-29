@@ -48,6 +48,7 @@ from .config import Settings, normalize_dav_url
 from .db import store
 from .display import frame as frame_mod
 from .drawing import drawing_payload
+from .display import desk as desk_face
 from .display import render
 from .notify.rules import TRIGGERS as NOTIFY_TRIGGERS
 from .dav.errors import AuthError as DavAuthError
@@ -2470,6 +2471,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return None
         return await asyncio.to_thread(rt.secrets.status, "signal_token")
 
+    def _desk_query(
+        face: str | None, *, palette: str | None = None, w: int | None = None,
+        h: int | None = None, rotate: int | None = None,
+    ) -> None:
+        """Refuse a `face` query the desk face cannot draw, from the query alone.
+        Nothing when `face` is None. `w`, `h` and `rotate` are checked only when
+        the query gave them; a stored size or rotation is checked by the caller,
+        with the same words (`_desk_geometry`)."""
+        if face is None:
+            return
+        if face not in render.FACES:
+            raise HTTPException(422, "face must be " + " or ".join(render.FACES))
+        if palette is not None:
+            raise HTTPException(422, "the desk face is 1-bit only — palette does not apply")
+        _desk_geometry(w, h, rotate)
+
+    def _desk_geometry(w: int | None, h: int | None, rotate: int | None) -> None:
+        """The desk face's two geometry refusals. `X-Display-Error: desk-face`
+        tells a panel the face, not the display, is what was refused, so it can
+        ask again without `face`."""
+        if (w is not None and w != desk_face.WIDTH) or (h is not None and h != desk_face.HEIGHT):
+            raise HTTPException(
+                422, f"the desk face is drawn for {desk_face.WIDTH}×{desk_face.HEIGHT}",
+                headers={"X-Display-Error": "desk-face"})
+        if rotate is not None and rotate not in (0, 180):
+            raise HTTPException(
+                422, "the desk face is drawn only at rotation 0 and 180",
+                headers={"X-Display-Error": "desk-face"})
+
     # -- displays (the passive screens) --
     #
     # CRUD only. The frame a display actually fetches is the PUBLIC route far
@@ -2489,12 +2519,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_display_preview(
         request: Request,
         mode: str = Query(default="calendar"),
-        palette: str = Query(default="color"),
+        palette: str | None = Query(default=None),
         w: int = Query(default=800, ge=100, le=4096),
         h: int = Query(default=480, ge=100, le=4096),
         rotate: int = Query(default=0),
         hide_done_habits: bool = Query(default=True),
         hide_done_tasks: bool = Query(default=True),
+        face: str | None = Query(default=None),
     ):
         """A display rendered for a panel nobody owns yet. Settings → Developer.
 
@@ -2515,18 +2546,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 422,
                 f"{w}×{h} is more than the {render.MAX_PIXELS:,} pixels "
                 "a display render may cover")
+        _desk_query(face, palette=palette, w=w, h=h, rotate=rotate)
+        fields = {
+            "name": "Preview", "mode": mode,
+            # The desk face is one bit whatever the palette; its frame says eink.
+            "palette": "eink" if face else (palette if palette is not None else "color"),
+            "rotation": rotate,
+            "hide_done_habits": hide_done_habits,
+            "hide_done_tasks": hide_done_tasks,
+        }
+        svc = _svc(request)
         try:
-            frame = await _run(_svc(request).preview_display_frame, {
-                "name": "Preview", "mode": mode, "palette": palette,
-                "rotation": rotate,
-                "hide_done_habits": hide_done_habits,
-                "hide_done_tasks": hide_done_tasks,
-            })
+            # `desk` only with a face, so a call without one is the call it was.
+            frame = await _run(svc.preview_display_frame, fields,
+                               **({"desk": True} if face else {}))
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
+        drawing = await _run(svc.desk_drawing, frame) if face else None
         body, media = await asyncio.to_thread(
             render.render_frame, frame, width=w, height=h,
-            rotation=rotate, fmt="png")
+            rotation=rotate, fmt="png", face=face, drawing=drawing)
         return Response(
             content=body, media_type=media,
             # A preview is the account's own calendar drawn as a picture. It is
@@ -2543,6 +2582,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         hide_done_tasks: bool = Query(default=True),
         refs: bool = Query(default=False),
         name: str = Query(default="Preview", max_length=100),
+        face: str | None = Query(default=None),
     ):
         """The same preview as JSON, for the browser face and for reading the
         numbers the picture cannot show — how many items a day carries, what the
@@ -2551,12 +2591,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         Also the frame behind the signed-in display mode, which asks with
         `refs=true` for what its taps and drags write to. Behind the session,
         like everything under `api`; the token routes never carry refs."""
+        _desk_query(face)
         try:
             return await _run(_svc(request).preview_display_frame, {
                 "name": name, "mode": mode, "palette": palette,
                 "hide_done_habits": hide_done_habits,
                 "hide_done_tasks": hide_done_tasks,
-            }, refs=refs)
+            }, refs=refs, **({"desk": True} if face else {}))
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
 
@@ -3119,6 +3160,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # configured as — the honest case being a colour-configured display
         # being checked from a phone, and the reverse.
         palette: str | None = Query(default=None),
+        face: str | None = Query(default=None),
     ):
         """The same frame, rasterized. For a panel with no browser.
 
@@ -3128,7 +3170,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         wants — a firmware that knows its own resolution should not have to be
         configured twice.
         """
-        return await _display_image(request, token, "png", w, h, rotate, palette)
+        return await _display_image(request, token, "png", w, h, rotate, palette, face=face)
 
     @app.api_route("/api/public/display/{token}.bmp", methods=["GET", "HEAD"])
     async def public_display_bmp(
@@ -3137,6 +3179,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         h: int | None = Query(default=None, ge=100, le=4096),
         rotate: int | None = Query(default=None),
         palette: str | None = Query(default=None),
+        face: str | None = Query(default=None),
     ):
         """The same image as a 1-bit BMP.
 
@@ -3146,7 +3189,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         on a device with a few hundred kilobytes of RAM, and a format that is
         already a packed bit array is what those boards can actually take.
         """
-        return await _display_image(request, token, "bmp", w, h, rotate, palette)
+        return await _display_image(request, token, "bmp", w, h, rotate, palette, face=face)
 
     @app.api_route("/api/public/display/{token}.bin", methods=["GET", "HEAD"])
     async def public_display_raw(
@@ -3159,6 +3202,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         mode: str | None = Query(default=None),
         tabs: bool = Query(default=False),
         screen: str | None = Query(default=None),
+        face: str | None = Query(default=None),
     ):
         """The packed one-bit framebuffer, and nothing else.
 
@@ -3209,12 +3253,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         display, switchable or not, reads nothing of the owner's, and cannot be
         combined with `mode` or `tabs` (422). `X-Display-Screen` names it, and
         there is no `X-Display-Mode`.
+
+        `face=desk` (on `.png` and `.bmp` too) draws the Rev E desk unit's
+        Field notes face (`display/desk.py`) instead: the same view, from the
+        same reads, so it needs no setting of its own, at 800×480 and rotation
+        0 or 180 only. Any other size or turn is a 422 with
+        `X-Display-Error: desk-face`, so a panel can ask again without it. It
+        draws its own strip whatever `tabs` says; with `tabs=1` the strip
+        header gives its rows, `436-480` at rotation 0. It cannot be combined
+        with `palette` or `screen` (422).
+
+        Every view answer here, 200 and 304, the legacy face's included, says
+        which day its bytes were drawn for and how long that day has left:
+        `X-Display-Day` (YYYY-MM-DD, the owner's day, `_today`) and
+        `X-Display-Day-Ends-In` (whole seconds to the owner's next midnight, 0
+        once it has passed). A panel needs both because a view can be the same
+        bytes either side of midnight (Now draws no date), and its 304 is then
+        the only answer it gets. A screen carries neither.
         """
         if palette is not None:
             raise HTTPException(422, "raw is 1-bit only — palette does not apply")
         return await _display_image(request, token, "raw", w, h, rotate, None,
                                     invert=invert, mode=mode, tabs=tabs,
-                                    screen=screen)
+                                    screen=screen, face=face)
 
     async def _panel_size(
         request: Request, token: str, w: int | None, h: int | None,
@@ -3245,7 +3306,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request, token: str, fmt: str,
         w: int | None, h: int | None, rotate: int | None, palette: str | None,
         *, invert: bool = False, mode: str | None = None, tabs: bool = False,
-        screen: str | None = None,
+        screen: str | None = None, face: str | None = None,
     ) -> Response:
         if rotate is not None and rotate not in (0, 90, 180, 270):
             raise HTTPException(422, "rotate must be 0, 90, 180 or 270")
@@ -3261,6 +3322,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 422, "screen must be one of " + ", ".join(frame_mod.SCREEN_KINDS))
         if screen is not None and (mode is not None or tabs):
             raise HTTPException(422, "screen cannot be combined with mode or tabs")
+        if screen is not None and face is not None:
+            raise HTTPException(422, "screen cannot be combined with face")
+        _desk_query(face, palette=palette, w=w, h=h, rotate=rotate)
         _display_throttle(request)
         extra: dict[str, str] = {}
         if screen is not None:
@@ -3278,7 +3342,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             extra["X-Display-Screen"] = screen
         else:
             try:
-                frame = await _run(_svc(request).display_frame, token, mode, tabs)
+                frame = await _run(_svc(request).display_frame, token, mode, tabs,
+                                   **({"desk": True} if face else {}))
             except DisplayViewsOff:
                 raise HTTPException(
                     422,
@@ -3292,7 +3357,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 frame = {**frame, "display": {**frame["display"], "palette": palette}}
             turn = rotate if rotate is not None else frame["display"].get("rotation", 0)
             strip_labels = None
-            if tabs and turn in (0, 180):
+            drawing = None
+            if face is not None:
+                # The stored size and rotation, now that they are known.
+                _desk_geometry(width, height, turn)
+                if tabs:
+                    y0, y1 = desk_face.strip_rows(turn)
+                    extra["X-Display-Tab-Strip"] = f"{y0}-{y1}"
+                drawing = await _run(_svc(request).desk_drawing, frame)
+            elif tabs and turn in (0, 180):
                 # At 90 and 270 the strip would be a column of the buffer, so
                 # there is none, and no header to say there is.
                 strip_labels = frame_mod.tab_labels(frame["language"])
@@ -3304,7 +3377,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # other blocking call in this module.
             body, media = await asyncio.to_thread(
                 render.render_frame, frame, width=width, height=height,
-                rotation=turn, fmt=fmt, invert=invert, tabs=strip_labels)
+                rotation=turn, fmt=fmt, invert=invert, tabs=strip_labels,
+                face=face, drawing=drawing)
             # `raw` is a one-bit framebuffer, which is to say an e-ink panel is
             # asking — whatever the display happens to be CONFIGURED as. The stored
             # interval is floored by the palette, so a display left on the default
@@ -3315,6 +3389,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             seconds = frame["display"]["refresh_seconds"]
             if fmt == "raw":
                 seconds = max(seconds, SmylteService._REFRESH_MIN_EINK_S)
+                # The day these bytes were drawn for, and how long it has left,
+                # so a panel can repaint in full at midnight even when the bytes
+                # did not change (a 304). Taken after the render, from the
+                # frame's own day: past midnight already, it says 0.
+                extra["X-Display-Day"] = frame["day"]
+                extra["X-Display-Day-Ends-In"] = str(
+                    await _run(_svc(request).display_day_ends_in, frame["day"]))
         etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
         headers = {
             "ETag": etag,

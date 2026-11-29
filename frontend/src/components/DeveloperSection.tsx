@@ -22,6 +22,7 @@ import { CheckInk } from './Marks'
 type Mode = 'calendar' | 'habits' | 'now'
 const MODES: readonly Mode[] = ['calendar', 'habits', 'now']
 type Palette = 'color' | 'eink'
+type Face = 'wall' | 'desk'
 
 /** Panels that exist, with the sizes they actually are.
  *
@@ -47,6 +48,11 @@ const PANELS: Array<{ label: string; w: number; h: number }> = [
 
 const ROTATIONS = [0, 90, 180, 270] as const
 
+/** The desk unit's face is drawn for one panel, the 7.5" at 800×480, and only
+ *  upright or turned half way: the server refuses it anywhere else. */
+const DESK_PANEL = { w: 800, h: 480 }
+const DESK_ROTATIONS = [0, 180] as const
+
 /** The packed framebuffer a 1-bit panel of this size would receive — the number
  *  a microcontroller has to allocate before it can ask for a frame. */
 const rawBytes = (w: number, h: number) => Math.ceil(w / 8) * h
@@ -59,6 +65,7 @@ export function DeveloperSection() {
   const { t: tr } = useI18n()
   const [mode, setMode] = useState<Mode>('calendar')
   const [palette, setPalette] = useState<Palette>('eink')
+  const [face, setFace] = useState<Face>('wall')
   const [rotation, setRotation] = useState<number>(0)
   const [hideDone, setHideDone] = useState(true)
   // Bumped to re-request every image at once. `<img>` will happily serve the
@@ -68,12 +75,17 @@ export function DeveloperSection() {
 
   const src = useMemo(() => (w: number, h: number) => {
     const q = new URLSearchParams({
-      mode, palette, w: String(w), h: String(h), rotate: String(rotation),
+      mode, ...(face === 'desk' ? { face } : { palette }),
+      w: String(w), h: String(h), rotate: String(rotation),
       hide_done_habits: String(hideDone), hide_done_tasks: String(hideDone),
       n: String(nonce),
     })
     return `/api/displays/preview.png?${q}`
-  }, [mode, palette, rotation, hideDone, nonce])
+  }, [mode, palette, face, rotation, hideDone, nonce])
+  const rotations: readonly number[] = face === 'desk' ? DESK_ROTATIONS : ROTATIONS
+  const panels = face === 'desk'
+    ? PANELS.filter((p) => p.w === DESK_PANEL.w && p.h === DESK_PANEL.h)
+    : PANELS
 
   return (
     <div className="dev">
@@ -87,17 +99,32 @@ export function DeveloperSection() {
         </button>
       </div>
       <div className="menu-row">
-        <label>{tr('disp.palette')}</label>
+        <label>{tr('dev.face')}</label>
         <button className="menu-toggle"
-          onClick={() => setPalette((p) => (p === 'color' ? 'eink' : 'color'))}>
-          {tr(`disp.palette.${palette}`)}
+          onClick={() => {
+            const next: Face = face === 'wall' ? 'desk' : 'wall'
+            setFace(next)
+            if (next === 'desk' && !(DESK_ROTATIONS as readonly number[]).includes(rotation)) {
+              setRotation(0)
+            }
+          }}>
+          {tr(`dev.face.${face}`)}
         </button>
       </div>
+      {face === 'wall' ? (
+        <div className="menu-row">
+          <label>{tr('disp.palette')}</label>
+          <button className="menu-toggle"
+            onClick={() => setPalette((p) => (p === 'color' ? 'eink' : 'color'))}>
+            {tr(`disp.palette.${palette}`)}
+          </button>
+        </div>
+      ) : null}
       <div className="menu-row">
         <label>{tr('disp.rotation')}</label>
         <button className="menu-toggle"
           onClick={() => setRotation((r) =>
-            ROTATIONS[(ROTATIONS.indexOf(r as 0) + 1) % ROTATIONS.length])}>
+            rotations[(rotations.indexOf(r) + 1) % rotations.length])}>
           {rotation}°
         </button>
       </div>
@@ -117,7 +144,7 @@ export function DeveloperSection() {
 
       <div className="menu-head">{tr('dev.panels')}</div>
       <div className="dev-grid">
-        {PANELS.map((p) => {
+        {panels.map((p) => {
           // What the panel is handed is its own framebuffer; rotation turns the
           // canvas the layout happens on, not the buffer. So the label keeps
           // the panel's pixels and the CANVAS is what a quarter turn swaps.
@@ -136,7 +163,7 @@ export function DeveloperSection() {
                     frame. It is the whole reason `.bin` exists, and it is not
                     obvious from the pixels: 1872×1404 is 329 KB, which is most
                     of a Pico 2's RAM. */}
-                {palette === 'eink' ? (
+                {palette === 'eink' || face === 'desk' ? (
                   <span className="mono dev-panel__bytes">
                     {fmtBytes(rawBytes(cw, ch))}
                   </span>

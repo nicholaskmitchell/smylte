@@ -86,6 +86,28 @@ describe('<DeveloperSection>', () => {
     cleanup()
   })
 
+  it('offers the desk face at the one panel and the two turns it is drawn for', async () => {
+    render(<DeveloperSection />)
+    await userEvent.click(screen.getByRole('button', { name: '0°' }))     // 90°
+    await userEvent.click(screen.getByRole('button', { name: '[placeholder: the wall display face]' }))
+    const all = shots()
+    expect(all).toHaveLength(1)
+    const q = paramsOf(all[0])
+    expect([q.get('face'), q.get('w'), q.get('h'), q.get('rotate')]).toEqual(['desk', '800', '480', '0'])
+    // One bit whatever the palette, so the palette is neither offered nor sent.
+    expect(q.has('palette')).toBe(false)
+    expect(screen.queryByRole('button', { name: /e-ink/i })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '0°' }))
+    expect(paramsOf(shots()[0]).get('rotate')).toBe('180')
+    await userEvent.click(screen.getByRole('button', { name: '180°' }))
+    expect(paramsOf(shots()[0]).get('rotate')).toBe('0')
+    await userEvent.click(screen.getByRole('button', { name: '[placeholder: the desk unit face]' }))
+    expect(shots().length).toBeGreaterThan(6)
+    expect(paramsOf(shots()[0]).has('face')).toBe(false)
+    expect(paramsOf(shots()[0]).get('palette')).toBe('eink')
+    cleanup()
+  })
+
   it('gives every preview an alt text that says which panel it is', async () => {
     render(<DeveloperSection />)
     for (const img of shots()) {

@@ -15,6 +15,9 @@ Replace a placeholder by editing its key in `frontend/src/i18n/en.ts` and
 | Settings → Appearance, theme picker | The name of the Sep 2026 design, now a preset beside Classic and Workspace | `PRESETS` in `frontend/src/appearance.ts` (`preset:refined`; preset names are not in the catalogue, like "Classic" and "Workspace") |
 | Settings → Notifications | The line under the token when the server's environment sets it | `notif.token.env` |
 | Settings → Notifications (German only) | The line under the token field: how to get a token from signal-bot (the English text is real copy) | `notif.token.hint` in `de.ts` |
+| Settings → Displays, previews | The label of the switch that picks which face the previews draw | `dev.face` |
+| Settings → Displays, previews | The switch's option for the wall display's face | `dev.face.wall` |
+| Settings → Displays, previews | The switch's option for the desk unit's face | `dev.face.desk` |
 
 ## Changed for Signal
 

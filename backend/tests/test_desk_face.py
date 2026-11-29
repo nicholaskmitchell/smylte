@@ -507,6 +507,29 @@ def test_a_long_row_title_is_cut_to_the_row(monkeypatch):
     assert desk._len("item", cut[0]) <= desk.COL_RIGHT[1] - desk.ROW_TEXT_X
 
 
+# Decision 3: a done row the display's hide-done settings hide is never drawn.
+@pytest.mark.parametrize("hide_habits,hide_tasks", list(itertools.product((False, True), repeat=2)))
+@pytest.mark.parametrize("done", range(len(demo.ROWS) + 1))
+def test_today_on_the_desk_draws_no_done_row_its_settings_hide(monkeypatch, done, hide_habits,
+                                                                hide_tasks):
+    display = {**demo.DISPLAY, "mode": "habits", "hide_done_habits": hide_habits,
+               "hide_done_tasks": hide_tasks}
+    rows = demo.rows(done)
+    frame = F.build_frame(display=display, day=demo.DAY, generated_at="t", language="en",
+                          time_format="12h", sources=list(demo.LISTS), rows=rows,
+                          planned=True, desk=True)
+    trace = _trace(monkeypatch)
+    R.render_frame(frame, width=800, height=480, fmt="raw", face="desk")
+    drawn = {text for role, _, text in trace if role in ("item", "focus")}
+    for row in rows:
+        if not row["done"]:
+            continue
+        hidden = hide_habits if row["kind"] == "habit" else hide_tasks
+        # Hidden: not drawn. Not hidden: drawn, so the setting and not the
+        # layout is what took it away.
+        assert (row["title"] in drawn) is not hidden, (row["title"], hidden)
+
+
 # ── the frame's desk keys, and mark_seed ──────────────────────────────────────
 
 def test_mark_seed_is_the_apps_task_key_seed_and_the_uid_stays_out():

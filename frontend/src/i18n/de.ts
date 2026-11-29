@@ -176,6 +176,9 @@ export const de: Catalogue = {
   'disp.panelSize': 'Panelgröße',
 
   'dev.intro': 'Alle Anzeigemodi in gängigen Panelgrößen. Nichts wird gespeichert.',
+  'dev.face': '[placeholder: which face the previews draw]',
+  'dev.face.wall': '[placeholder: the wall display face]',
+  'dev.face.desk': '[placeholder: the desk unit face]',
   'dev.panels': 'Panels',
   'dev.refresh': 'Neu zeichnen',
   'dev.hideDone': 'Erledigtes ausblenden',

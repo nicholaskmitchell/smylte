@@ -32,8 +32,9 @@ it always read, and the display has to have opted in.
 """
 from __future__ import annotations
 
+import math
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -324,6 +325,22 @@ def instant(value: str | None, zone: ZoneInfo | None) -> float:
         return stamp.timestamp()
     except (OverflowError, OSError, ValueError):
         return 0.0
+
+
+def day_ends_in(day: str, zone: ZoneInfo | None, now: datetime) -> int:
+    """Whole seconds from `now` (aware) until `day` ends: the first instant of
+    the next calendar day in `zone`, or in this process's zone when `zone` is
+    None, as `_today` reads it. Rounded up, and 0 once that instant has passed.
+
+    Through `timestamp()` on both ends, never by subtracting two datetimes in
+    the same zone, which Python does on the wall clock: across a change to or
+    from summer time that is an hour wrong. A day that springs forward is 23
+    hours long here and one that falls back is 25. Where the zone skips the
+    midnight itself, the next day starts at the jump (`fold=0`).
+    """
+    following = datetime.combine(date.fromisoformat(day) + timedelta(days=1), time(),
+                                 tzinfo=zone)
+    return max(0, math.ceil(following.timestamp() - now.timestamp()))
 
 
 def fmt_time(value: str | None, *, all_day: bool, time_format: str,

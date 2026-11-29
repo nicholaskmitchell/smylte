@@ -38,6 +38,9 @@ from .dav.errors import NotFound as DavNotFound
 from .db import store
 from .display import frame as display_frame_mod
 from .display import render as display_render
+from . import drawing as drawing_mod
+from .display import desk as display_desk
+from .drawing import paper as drawing_paper
 from .drawing import share_drawing_payload
 from .ical import (
     PRIORITY, UNSET, EventEdit, TaskEdit, blocks_time, recur, uid_candidates,
@@ -335,6 +338,13 @@ def _passed_list(value: Any) -> list[str]:
 def _focus_now() -> datetime:
     """The focus clock's idea of now. A seam, so a test can move the clock
     without sleeping through a pomodoro; production reads the wall clock."""
+    return datetime.now(timezone.utc)
+
+
+def _display_now() -> datetime:
+    """The display routes' idea of now, for `X-Display-Day-Ends-In`. A seam, so
+    a test can stand the clock before a midnight; production reads the wall
+    clock."""
     return datetime.now(timezone.utc)
 
 
@@ -3708,9 +3718,11 @@ class SmylteService:
     # takes no input, so there is no write for a token to reach even if one
     # leaked, and the single write anywhere in the path (`touch_display`) writes
     # a timestamp onto the display's own row. That is still the one write a
-    # token can reach. A switchable display's desk key changes nothing about
-    # it: the key only chooses which read-only view the client asks for
-    # (`mode`, `tabs`), and only on a display with Desk key turned on.
+    # token can reach, besides the drawing's salt, which the desk face's Today
+    # makes on an install that has never drawn a day (`desk_drawing`). A
+    # switchable display's desk key changes nothing about it: the key only
+    # chooses which read-only view the client asks for (`mode`, `tabs`), and
+    # only on a display with Desk key turned on.
     _DISPLAY_MODES = ("calendar", "habits", "now")
     _DISPLAY_PALETTES = ("color", "eink")
     # Under a minute is not a refresh rate, it is a fault: a browser page doing
@@ -3938,6 +3950,7 @@ class SmylteService:
 
     def display_frame(
         self, token: str, mode: str | None = None, tabs: bool = False,
+        *, desk: bool = False,
     ) -> dict[str, Any] | None:
         """Everything one display shows, right now. The only call a token reaches.
 
@@ -3960,6 +3973,11 @@ class SmylteService:
         an optimisation: the day plan is worth keeping only while it records
         what was actually intended, and a panel in a hallway intends nothing.
         The same rule the MCP connector is held to, for the same reason.
+
+        `desk` builds the frame the desk face draws (`frame.build_frame`'s
+        opt-in keys), with each task row's list and uid handed to the builder
+        for its `mark_seed`; the uid itself never enters the frame. It reads
+        nothing the view does not, so it needs no setting of its own.
         """
         with self._lock:
             row = store.get_display(self._conn, token)
@@ -3971,12 +3989,43 @@ class SmylteService:
             if mode is not None:
                 assert mode in self._DISPLAY_MODES, mode
                 display["mode"] = mode
-            frame = self._build_display_frame(display)
+            frame = self._build_display_frame(display, desk=desk)
             # Last, and inside the lock: a display that got its frame is a
             # display that was seen. It is deliberately not awaited on, checked
             # or allowed to fail the read — see `store.touch_display`.
             store.touch_display(self._conn, token)
         return frame
+
+    def desk_drawing(self, frame: dict[str, Any]) -> Any:
+        """Today's drawing for a desk frame THIS SERVICE BUILT, as the one-bit
+        panel prints it, or None (Now, Calendar, or a day with no drawing).
+
+        The day is the frame's own, which `_build_display_frame` took from
+        `_today`, so a caller never chooses one: a day from outside would read
+        the drawings ahead, which is what the salt is secret for. The salt picks
+        the subject and `drawing.desk_drawing` draws its marks from
+        `desk_seed(salt)`, one way, because the panel's image is served to
+        whoever holds its URL. The state is `desk.day_state`, read off the
+        frame's own counts with the hour pinned, so the bytes change with the
+        data and the day and never with the clock. The one write it can make is
+        the salt itself, on an install that has never drawn a day.
+        """
+        if frame["display"]["mode"] != "habits":
+            return None
+        salt = self.drawing_salt()
+        sketch = drawing_mod.desk_drawing(
+            date.fromisoformat(frame["day"]), salt,
+            drawing_mod.DayState(**display_desk.day_state(frame)))
+        if sketch is None:
+            return None
+        image = drawing_paper.paper_image(sketch, display_desk.DRAWING_SIZE[0], levels=2)
+        return None if image is None else drawing_paper.one_bit(image)
+
+    def display_day_ends_in(self, day: str) -> int:
+        """Seconds until `day`, a frame's, ends at the owner's midnight, in the
+        zone `_today` reads (`home_timezone`, else this process's); 0 once it
+        has. For `X-Display-Day-Ends-In`."""
+        return display_frame_mod.day_ends_in(day, self._home_tz(), _display_now())
 
     def display_screen_info(self, token: str) -> dict[str, Any] | None:
         """What a static screen (confirm, off) needs of one display. No frame.
@@ -3996,7 +4045,7 @@ class SmylteService:
         return {"display": display, "language": language}
 
     def _build_display_frame(
-        self, display: dict[str, Any], *, refs: bool = False,
+        self, display: dict[str, Any], *, refs: bool = False, desk: bool = False,
     ) -> dict[str, Any]:
         """The frame one display's settings produce. Caller holds the lock.
 
@@ -4027,7 +4076,8 @@ class SmylteService:
         # same list allowlist. Only the shape of the answer differs, and that is
         # decided in `frame.build_frame` rather than here.
         if display["mode"] in ("habits", "now"):
-            sources, rows, planned = self._display_day_rows(day, display, refs=refs)
+            sources, rows, planned = self._display_day_rows(day, display, refs=refs,
+                                                            desk=desk)
             events = None
         else:
             sources, events = self._display_events(day, display, zone, refs=refs)
@@ -4035,11 +4085,11 @@ class SmylteService:
         return display_frame_mod.build_frame(
             display=display, day=day, generated_at=_stamp(),
             language=language, time_format=time_format, zone=zone,
-            sources=sources, events=events, rows=rows, planned=planned,
+            sources=sources, events=events, rows=rows, planned=planned, desk=desk,
         )
 
     def preview_display_frame(
-        self, fields: dict[str, Any], *, refs: bool = False,
+        self, fields: dict[str, Any], *, refs: bool = False, desk: bool = False,
     ) -> dict[str, Any]:
         """A frame for a display that does not exist.
 
@@ -4070,7 +4120,7 @@ class SmylteService:
             "rotation": settings.get("rotation") or 0,
         }
         with self._lock:
-            return self._build_display_frame(display, refs=refs)
+            return self._build_display_frame(display, refs=refs, desk=desk)
 
     def _display_calendars(self, display: dict[str, Any]) -> list:
         """The collections one display draws from, honouring its allowlist.
@@ -4218,6 +4268,7 @@ class SmylteService:
 
     def _display_day_rows(
         self, day: str, display: dict[str, Any], *, refs: bool = False,
+        desk: bool = False,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
         """Today's rows as a wall draws them: `_resolved_day_rows` narrowed to
         the display's list allowlist and reduced to what a frame carries, plus
@@ -4253,6 +4304,11 @@ class SmylteService:
                     "kind": kind, "entry": row.get("entry_id"), "planned": planned,
                     **({"list": source_id, "uid": row.get("uid")} if kind == "task" else {}),
                 }
+            if desk and kind == "task":
+                # For `frame._mark_seed` alone: the app's task key, from which
+                # the desk draws this row's check and strike. `build_habits`
+                # copies named keys only, so neither reaches the frame.
+                item["list"], item["uid"] = source_id, row.get("uid")
             out.append(item)
         sources = [{"id": _slug(h), "name": n, "color": None} for h, n in names.items()]
         return sources, out, planned

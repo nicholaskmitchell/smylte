@@ -124,7 +124,7 @@ def events(day: str) -> list[dict[str, Any]]:
 
 
 def frame(mode: str, *, done: int = DONE["half"], day: str = DAY) -> dict[str, Any]:
-    """The demo frame for one view, built as the desk route will build it
+    """The demo frame for one view, built as the desk route builds it
     (`desk=True`)."""
     if mode in ("habits", "now"):
         return frame_mod.build_frame(

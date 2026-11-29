@@ -164,6 +164,9 @@ export const en = {
   // Settings → Displays, the previews fold (once its own Developer section). A display is drawn for hardware whoever is designing
   // it does not own, so this draws it at the sizes that hardware comes in.
   'dev.intro': 'Every display mode at common panel sizes. Nothing is saved.',
+  'dev.face': '[placeholder: which face the previews draw]',
+  'dev.face.wall': '[placeholder: the wall display face]',
+  'dev.face.desk': '[placeholder: the desk unit face]',
   'dev.panels': 'Panels',
   'dev.refresh': 'Redraw',
   'dev.hideDone': 'Hide what is done',
