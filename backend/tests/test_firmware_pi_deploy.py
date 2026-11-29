@@ -508,6 +508,7 @@ def test_clear_leaves_the_unit_inactive_so_rotate_token_keeps_it_stopped(script)
     ("install", "stop_service", "run_oneoff --selftest"),
     ("--selftest|--clear", "stop_service", 'run_oneoff "$MODE"'),
     ("--uninstall", "systemctl disable --now", "run_oneoff --clear"),
+    ("--paint", "stop_service", "run_oneoff --paint"),
 ])
 def test_every_one_off_runs_with_the_service_stopped(script, label, before, after):
     arm = _case_arm(script, label)
@@ -516,7 +517,7 @@ def test_every_one_off_runs_with_the_service_stopped(script, label, before, afte
 
 
 @pytest.mark.parametrize("mode", [
-    "--rotate-token", "--selftest", "--clear", "--keytest", "--reset-refresh",
+    "--rotate-token", "--selftest", "--clear", "--paint", "--keytest", "--reset-refresh",
     "--update", "--status", "--uninstall", "--no-selftest",
 ])
 def test_every_mode_the_header_documents_is_handled(script, mode):
@@ -712,7 +713,8 @@ def _index(calls, prefix, start=0):
 # ── the settings ─────────────────────────────────────────────────────────────
 
 _DEFAULTS = {"SMYLTE_PANEL_PWR_PIN": "18", "SMYLTE_PANEL_REFRESH": "fast",
-             "SMYLTE_PANEL_IDLE_RETURN_S": "0", "SMYLTE_PANEL_KEY": "auto"}
+             "SMYLTE_PANEL_IDLE_RETURN_S": "0", "SMYLTE_PANEL_KEY": "auto",
+             "SMYLTE_PANEL_STRIP_WINDOW": "on", "SMYLTE_PANEL_COALESCE_S": "1.5"}
 
 
 @pytest.mark.parametrize("content, expected", [
@@ -754,12 +756,18 @@ def _check_settings(tmp_path, script, content):
     "SMYLTE_PANEL_IDLE_RETURN_S=60\n",
     "SMYLTE_PANEL_IDLE_RETURN_S=86400\n",
     "SMYLTE_PANEL_KEY=off\n",
-], ids=["defaults", "pwr-none", "full", "idle-0", "idle-60", "idle-86400", "key-off"])
+    "SMYLTE_PANEL_STRIP_WINDOW=off\n",
+    "SMYLTE_PANEL_STRIP_WINDOW=inside\n",
+    "SMYLTE_PANEL_COALESCE_S=0.5\n",
+    "SMYLTE_PANEL_COALESCE_S=3.0\n",
+    'SMYLTE_PANEL_COALESCE_S="1.5"\n',
+], ids=["defaults", "pwr-none", "full", "idle-0", "idle-60", "idle-86400", "key-off",
+        "strip-off", "strip-inside", "coalesce-0.5", "coalesce-3.0", "coalesce-quoted"])
 def test_preflight_accepts_what_the_client_accepts(tmp_path, script, content):
     out = _check_settings(tmp_path, script, content)
     assert out.rstrip().endswith("rc=0"), out
     assert "✗" not in out
-    assert len([l for l in out.splitlines() if l.startswith("  ✓")]) == 4   # one line each
+    assert len([l for l in out.splitlines() if l.startswith("  ✓")]) == 6   # one line each
 
 
 @pytest.mark.parametrize("content, name", [
@@ -771,8 +779,17 @@ def test_preflight_accepts_what_the_client_accepts(tmp_path, script, content):
     ("SMYLTE_PANEL_IDLE_RETURN_S=-1\n", "SMYLTE_PANEL_IDLE_RETURN_S"),
     ("SMYLTE_PANEL_IDLE_RETURN_S=soon\n", "SMYLTE_PANEL_IDLE_RETURN_S"),
     ("SMYLTE_PANEL_KEY=maybe\n", "SMYLTE_PANEL_KEY"),
+    ("SMYLTE_PANEL_STRIP_WINDOW=maybe\n", "SMYLTE_PANEL_STRIP_WINDOW"),
+    ("SMYLTE_PANEL_COALESCE_S=0.4\n", "SMYLTE_PANEL_COALESCE_S"),
+    ("SMYLTE_PANEL_COALESCE_S=3.1\n", "SMYLTE_PANEL_COALESCE_S"),
+    ("SMYLTE_PANEL_COALESCE_S=1\n", "SMYLTE_PANEL_COALESCE_S"),
+    ("SMYLTE_PANEL_COALESCE_S=x\n", "SMYLTE_PANEL_COALESCE_S"),
+    ('SMYLTE_PANEL_COALESCE_S=" 1.5"\n', "SMYLTE_PANEL_COALESCE_S"),
+    ("SMYLTE_PANEL_COALESCE_S=1 .5\n", "SMYLTE_PANEL_COALESCE_S"),
 ], ids=["pwr-text", "pwr-3-digits", "refresh", "idle-30", "idle-86401", "idle-negative",
-        "idle-text", "key"])
+        "idle-text", "key", "strip-window", "coalesce-low", "coalesce-high",
+        "coalesce-no-decimal", "coalesce-text", "coalesce-quoted-space",
+        "coalesce-inner-space"])
 def test_preflight_refuses_a_bad_setting_and_names_it(tmp_path, script, content, name):
     out = _check_settings(tmp_path, script, content)
     assert out.rstrip().endswith("rc=1"), out
@@ -787,6 +804,20 @@ def test_preflight_accepts_a_pwr_pin_exactly_when_the_client_does(
     monkeypatch.setenv(P.PWR_PIN_ENV, value)
     try:
         P.pwr_pin_from_env()
+        client_accepts = True
+    except P.ConfigError:
+        client_accepts = False
+    assert out.rstrip().endswith("rc=0" if client_accepts else "rc=1"), (value, out)
+
+
+@pytest.mark.parametrize("value", ["", "0.5", "0.4", "0.0", "1.5", "1.50", "2.9", "3.0", "3.1",
+                                   "4.0", "9.9", "1", "3", ".5", "1.", "x", "-1.5", "01.5", "1,5"])
+def test_preflight_accepts_a_coalesce_time_exactly_when_the_client_does(
+        tmp_path, script, monkeypatch, value):
+    out = _check_settings(tmp_path, script, f"SMYLTE_PANEL_COALESCE_S={value}\n")
+    monkeypatch.setenv(P.COALESCE_ENV, value)
+    try:
+        P.coalesce_from_env()
         client_accepts = True
     except P.ConfigError:
         client_accepts = False
@@ -847,7 +878,8 @@ def test_preflight_checks_for_a_desktop(script):
 
 
 def test_the_script_names_the_settings_the_client_reads(script):
-    for const in (P.PWR_PIN_ENV, P.REFRESH_ENV, P.IDLE_ENV, P.KEY_ENV):
+    for const in (P.PWR_PIN_ENV, P.REFRESH_ENV, P.IDLE_ENV, P.KEY_ENV, P.STRIP_WINDOW_ENV,
+                  P.COALESCE_ENV):
         assert const in _function(script, "check_settings") or const in _function(script, "pwr_setting")
         assert const in _function(script, "write_settings")
 
@@ -871,10 +903,13 @@ def test_the_settings_file_is_written_once_with_the_defaults(tmp_path, script):
     assert "sudoedit /etc/default/smylte-panel" in text
     assignments = dict(l.split("=", 1) for l in text.splitlines() if re.match(r"^[A-Z_]+=", l))
     assert assignments == _DEFAULTS
-    assert set(assignments) == {P.PWR_PIN_ENV, P.REFRESH_ENV, P.IDLE_ENV, P.KEY_ENV}
+    assert set(assignments) == {P.PWR_PIN_ENV, P.REFRESH_ENV, P.IDLE_ENV, P.KEY_ENV,
+                                P.STRIP_WINDOW_ENV, P.COALESCE_ENV}
     assert [p.name for p in env.parent.iterdir()] == ["smylte-panel"]    # no temp file left
     # What it says is what the client does with no file at all.
     assert P.pwr_pin_from_env() == 18
+    assert P.strip_window_from_env() == assignments["SMYLTE_PANEL_STRIP_WINDOW"]
+    assert P.coalesce_from_env() == float(assignments["SMYLTE_PANEL_COALESCE_S"])
 
 
 def test_an_existing_settings_file_is_kept(tmp_path, script):
@@ -1300,7 +1335,7 @@ def test_every_arm_that_stops_the_service_sets_the_trap_right_before(script):
     """A Ctrl-C while `systemctl stop` waits for a refresh must still restart
     the panel, so the trap is armed before the stop, not after it returns."""
     trap = "arm_restart_trap"
-    for label in ("install", "--selftest|--clear", "--keytest", "--reset-refresh"):
+    for label in ("install", "--selftest|--clear", "--paint", "--keytest", "--reset-refresh"):
         arm = _case_arm(script, label)
         stop = arm.index("stop_service")
         assert arm.index(trap) < stop, label
@@ -1328,6 +1363,105 @@ def test_a_successful_clear_clears_the_trap_before_it_says_so(script):
     # ... and the self-test restarts the service itself, then lets go of the trap.
     selftest = arm[arm.index("elif"):]
     assert selftest.index("start_service start") < selftest.index("disarm_restart_trap")
+
+
+# ── --paint ──────────────────────────────────────────────────────────────────
+
+# A systemd-run that hands its standard input on, as --pipe does.
+_FAKE_RUN_PIPED = """#!/bin/bash
+echo "systemd-run $*" >> "$LOG"
+cat > "$PIPED"
+exit "${FAKE_RUN_RC:-0}"
+"""
+
+
+def _paint_program(tmp_path, script, size=48000, content=None):
+    sheet = tmp_path / "sheet.bin"
+    sheet.write_bytes(content if content is not None else bytes(range(256)) * 187 + bytes(size - 47872))
+    return sheet, f"PAINT_FILE={sheet}\n" + _arm_program(tmp_path, script, "--paint",
+                                                         _ONEOFF_FUNCTIONS)
+
+
+@pytest.mark.parametrize("rc, starts", [("0", False), ("1", True)])
+def test_paint_pipes_the_file_to_the_one_off_and_stays_stopped_on_success(
+        tmp_path, script, rc, starts):
+    sheet, program = _paint_program(tmp_path, script)
+    result, calls = _run_fake(tmp_path, program, state="active",
+                              env={"PIPED": str(tmp_path / "piped"), "FAKE_RUN_RC": rc},
+                              fakes={"systemd-run": _FAKE_RUN_PIPED})
+    assert result.returncode == int(rc), result.stdout + result.stderr
+    run = _index(calls, "systemd-run")
+    assert "--unit=smylte-panel-paint" in calls[run] and calls[run].endswith("panel.py --paint -")
+    assert (tmp_path / "piped").read_bytes() == sheet.read_bytes()
+    assert _index(calls, "systemctl stop") < run
+    assert ("systemctl start smylte-panel.service" in calls) is starts
+    assert ("✓ painted" in result.stdout) is (rc == "0")
+    assert ("the paint failed" in result.stdout) is (rc != "0")
+
+
+@pytest.mark.parametrize("size", [0, 47999, 48001])
+def test_paint_refuses_a_file_of_the_wrong_size_before_stopping(tmp_path, script, size):
+    _, program = _paint_program(tmp_path, script, content=bytes(size))
+    result, calls = _run_fake(tmp_path, program, state="active")
+    assert result.returncode == 3 and f"is {size} bytes" in result.stdout
+    assert not [c for c in calls if c.startswith(("systemctl stop", "systemd-run"))]
+
+
+def test_paint_refuses_a_file_it_cannot_read_before_stopping(tmp_path, script):
+    program = (f"PAINT_FILE={tmp_path / 'missing.bin'}\n"
+               + _arm_program(tmp_path, script, "--paint", _ONEOFF_FUNCTIONS))
+    result, calls = _run_fake(tmp_path, program, state="active")
+    assert result.returncode == 3 and "cannot read" in result.stdout
+    assert not [c for c in calls if c.startswith(("systemctl stop", "systemd-run"))]
+
+
+def test_a_successful_paint_clears_the_trap_before_it_says_so(script):
+    arm = _case_arm(script, "--paint")
+    ok = re.search(r'if \[ "\$rc" -eq 0 \]; then disarm_restart_trap; fi', arm)
+    assert ok, arm
+    assert ok.start() < arm.index('echo "  ✓ painted')
+    assert arm.index("arm_restart_trap") < arm.index("stop_service") < arm.index("run_oneoff --paint -")
+
+
+def test_a_ctrl_c_during_a_paint_stops_it_and_powers_off_before_the_service_starts(
+        tmp_path, script):
+    _, program = _paint_program(tmp_path, script)
+    result, calls = _run_fake(
+        tmp_path, program, state="active",
+        env={"MARKER": str(tmp_path / "transient")},
+        fakes={"systemd-run": _FAKE_RUN_INTERRUPTED})
+    assert result.returncode == 130, result.stdout + result.stderr
+    stop = _index(calls, "systemctl stop smylte-panel-paint.service")
+    power_off = _index(calls, "python3", stop)
+    assert calls[power_off].endswith("--power-off")
+    start = _index(calls, "systemctl start smylte-panel.service", power_off)
+    assert stop < power_off < start
+    assert "START-WHILE-ONEOFF-RUNNING" not in calls, calls
+
+
+def _mode_lines(script):
+    """The script's argument handling: MODE=${1:-install} up to `case "$MODE" in`."""
+    start = script.index("MODE=${1:-install}")
+    return script[start:script.index('case "$MODE" in', start)]
+
+
+@pytest.mark.parametrize("args", ["--paint", "--paint a b"])
+def test_paint_takes_exactly_one_file(tmp_path, script, args):
+    program = ('die() { echo "DIE:$*"; exit 3; }\n' f"set -- {args}\n" + _mode_lines(script)
+               + 'echo "went on"\n')
+    result, _ = _run_fake(tmp_path, program)
+    assert result.returncode == 3 and "--paint takes one file" in result.stdout
+    assert "went on" not in result.stdout
+
+
+def test_paint_with_a_file_goes_on_and_other_modes_take_one_option(tmp_path, script):
+    program = ('die() { echo "DIE:$*"; exit 3; }\n' "set -- --paint sheet.bin\n"
+               + _mode_lines(script) + 'echo "mode=$MODE file=$PAINT_FILE"\n')
+    result, _ = _run_fake(tmp_path, program)
+    assert result.stdout == "mode=--paint file=sheet.bin\n"
+    program = ('die() { echo "DIE:$*"; exit 3; }\n' "set -- --clear x\n" + _mode_lines(script))
+    result, _ = _run_fake(tmp_path, program)
+    assert result.returncode == 3 and "one option at a time" in result.stdout
 
 
 # ── uninstall ────────────────────────────────────────────────────────────────
@@ -2548,7 +2682,7 @@ def test_update_reads_no_token_probes_nothing_and_sets_no_trap(script):
 
 
 @pytest.mark.parametrize("label", ["install", "--update", "--rotate-token", "--selftest|--clear",
-                                   "--keytest", "--reset-refresh", "--uninstall"])
+                                   "--paint", "--keytest", "--reset-refresh", "--uninstall"])
 def test_every_arm_but_status_takes_the_lock_first(script, label):
     arm = _case_arm(script, label)
     first = [l.strip() for l in arm.splitlines() if l.strip() and not l.lstrip().startswith("#")][0]
@@ -2559,7 +2693,8 @@ def test_status_takes_no_lock_and_every_arm_is_covered(script):
     assert "take_lock" not in _case_arm(script, "--status")
     labels = re.findall(r"^  ([\w|-]+)\)$", script[script.index('case "$MODE" in'):], re.M)
     assert set(labels) == {"install", "--update", "--rotate-token", "--selftest|--clear",
-                           "--keytest", "--reset-refresh", "--status", "--uninstall"}
+                           "--paint", "--keytest", "--reset-refresh", "--status",
+                           "--uninstall"}
 
 
 def _take_lock(tmp_path, script, **env):

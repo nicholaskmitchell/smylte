@@ -63,6 +63,7 @@ log = logging.getLogger("smylte-panel.epd")
 WIDTH = 800
 HEIGHT = 480
 BUF_BYTES = WIDTH // 8 * HEIGHT    # 48,000: one bit per pixel, 1 = black ink
+STRIDE = WIDTH // 8                # 100 bytes a row
 
 # ── the header (BCM numbers) ─────────────────────────────────────────────────
 # Waveshare's pins, so a board wired for their HAT works unchanged. CS is not
@@ -112,7 +113,7 @@ PARTIAL_TIMEOUT_S = 15
 # TimeoutStopSec is checked against this in CI, because a stop that lands
 # mid-refresh waits for the refresh to finish. A full refresh is the longest
 # (FAST_REFRESH_TIMEOUT_S and PARTIAL_TIMEOUT_S are below REFRESH_TIMEOUT_S, and
-# a partial refresh sends the same 96,000 bytes), so this bounds every mode; a
+# a partial refresh sends at most the same 96,000 bytes), so this bounds every mode; a
 # test computes it per mode from the constants.
 PAINT_WORST_S = (sum(RESET_MS) / 1000 + 2 * CMD_SETTLE_S + 3 * BUSY_RELEASE_S
                  + POWER_ON_TIMEOUT_S + REFRESH_TIMEOUT_S + POWER_OFF_TIMEOUT_S
@@ -182,6 +183,22 @@ INIT_STEPS = {
 }
 PARTIAL_VCOM = b"\xa9\x07"     # as Waveshare's display_Partial(): 1 = white from here on
 FULL_WINDOW = bytes([0x00, 0x00, 0x03, 0x1F, 0x00, 0x00, 0x01, 0xDF, 0x01])   # all 800 x 480
+# The window's last byte: gates scan inside and outside it, as Waveshare sends
+# (the GD7965 spec's default for R90h). 0 scans only inside; untested.
+PT_SCAN = 0x01
+
+
+def partial_window(y0: int, y1: int, pt_scan: int = PT_SCAN) -> bytes:
+    """R90h's parameters for rows [y0, y1) at the full width: x 0-799 (banks
+    0x00-0x63, so the 8-pixel rounding never arises), y y0 to y1 - 1, then
+    `pt_scan` (0 or 1; PT_SCAN is Waveshare's)."""
+    if not (type(y0) is int and type(y1) is int and 0 <= y0 < y1 <= HEIGHT):
+        raise ValueError(f"rows must be (y0, y1) with 0 <= y0 < y1 <= {HEIGHT}")
+    if not (type(pt_scan) is int and pt_scan in (0, 1)):
+        raise ValueError("pt_scan must be 0 or 1")
+    ye = y1 - 1
+    return bytes([0x00, 0x00, (WIDTH - 1) >> 8, (WIDTH - 1) & 0xFF,
+                  y0 >> 8, y0 & 0xFF, ye >> 8, ye & 0xFF, pt_scan])
 
 # Complements every byte. The OLD frame is the NEW frame inverted, as
 # Waveshare's display() sends it.
@@ -520,7 +537,9 @@ class Panel:
         self._refresh(REFRESH_TIMEOUT_S if self._mode == "full"
                       else FAST_REFRESH_TIMEOUT_S)
 
-    def display_partial(self, old: bytes, new: bytes) -> None:
+    def display_partial(self, old: bytes, new: bytes,
+                        rows: tuple[int, int] | None = None,
+                        pt_scan: int = PT_SCAN) -> None:
         """Refresh only the pixels that differ between `old` (what the glass
         shows now) and `new`. Both are full frames, 1 = black, 48,000 bytes.
 
@@ -528,15 +547,36 @@ class Panel:
         display_Partial() sends only the NEW frame and relies on the OLD one
         still being in the controller's RAM; deep sleep loses it (the
         datasheets say "Ram data not retain"), so the 0x10 transfer of `old` is
-        the one addition to Waveshare's bytes. The window is the whole screen, as in
-        Waveshare's own demo call display_Partial(buf, 0, 0, 800, 480). Both
-        frames go out inverted because the 0xA9 setting reads 1 as white.
+        the one addition to Waveshare's bytes. Both frames go out inverted
+        because the 0xA9 setting reads 1 as white.
+
+        With `rows` (y0, y1), only those rows go to 0x10 and 0x13, at full
+        width (4,400 bytes each for rows 436-480), as Waveshare's C
+        Display_Part() does; `new` must equal `old` outside them, and `pt_scan`
+        (0 or 1) is the window's last byte. Without `rows` it is the whole
+        screen, as in Waveshare's own demo call display_Partial(buf, 0, 0, 800,
+        480), and `pt_scan` must be PT_SCAN. Waveshare's Python pads a window's
+        data to 48,000 bytes; this does not.
         """
         for name, frame in (("old", old), ("new", new)):
             if type(frame) is not bytes:
                 raise ValueError(f"{name} must be bytes, not {type(frame).__name__}")
             if len(frame) != BUF_BYTES:
                 raise ValueError(f"{name} is {len(frame)} bytes, not {BUF_BYTES}")
+        if not (type(pt_scan) is int and pt_scan in (0, 1)):
+            raise ValueError("pt_scan must be 0 or 1")
+        if rows is None:
+            if pt_scan != PT_SCAN:
+                raise ValueError("pt_scan must be 0 or 1")
+            window, a, b = FULL_WINDOW, 0, BUF_BYTES
+        else:
+            if not (type(rows) is tuple and len(rows) == 2):
+                raise ValueError(f"rows must be (y0, y1) with 0 <= y0 < y1 <= {HEIGHT}")
+            window = partial_window(*rows, pt_scan)
+            a, b = rows[0] * STRIDE, rows[1] * STRIDE
+            if old[:a] != new[:a] or old[b:] != new[b:]:
+                raise ValueError(f"new differs from old outside rows {rows[0]}-{rows[1]}, "
+                                 "which a windowed partial does not draw")
         if self._mode != "partial":
             raise RuntimeError("display_partial() needs init('partial')")
         if self._refreshed:
@@ -545,11 +585,11 @@ class Panel:
         self.phase = "transfer"
         self._send(VCOM_DATA_INTERVAL, PARTIAL_VCOM)
         self._command(PARTIAL_IN)
-        self._send(PARTIAL_WINDOW, FULL_WINDOW)
+        self._send(PARTIAL_WINDOW, window)
         self._command(DATA_START_OLD)
-        self._frame(old.translate(INVERT))
+        self._frame(old[a:b].translate(INVERT))
         self._command(DATA_START_NEW)
-        self._frame(new.translate(INVERT))
+        self._frame(new[a:b].translate(INVERT))
         self._refresh(PARTIAL_TIMEOUT_S)
 
     def sleep(self) -> None:

@@ -16,6 +16,7 @@ from __future__ import annotations
 import dataclasses
 import errno
 import hashlib
+import io
 import json
 import logging
 import os
@@ -74,6 +75,25 @@ W0 = 1.7e9
     ("key_from_env", P.KEY_ENV, "auto", "auto"),
     ("key_from_env", P.KEY_ENV, "off", "off"),
     ("key_from_env", P.KEY_ENV, "on", P.ConfigError),
+    ("strip_window_from_env", P.STRIP_WINDOW_ENV, None, "on"),
+    ("strip_window_from_env", P.STRIP_WINDOW_ENV, "", "on"),
+    ("strip_window_from_env", P.STRIP_WINDOW_ENV, "on", "on"),
+    ("strip_window_from_env", P.STRIP_WINDOW_ENV, "inside", "inside"),
+    ("strip_window_from_env", P.STRIP_WINDOW_ENV, "off", "off"),
+    ("strip_window_from_env", P.STRIP_WINDOW_ENV, "On", P.ConfigError),
+    ("strip_window_from_env", P.STRIP_WINDOW_ENV, "1", P.ConfigError),
+    ("strip_window_from_env", P.STRIP_WINDOW_ENV, "yes", P.ConfigError),
+    ("coalesce_from_env", P.COALESCE_ENV, None, 1.5),
+    ("coalesce_from_env", P.COALESCE_ENV, "", 1.5),
+    ("coalesce_from_env", P.COALESCE_ENV, "1.5", 1.5),
+    ("coalesce_from_env", P.COALESCE_ENV, "0.5", 0.5),
+    ("coalesce_from_env", P.COALESCE_ENV, "3.0", 3.0),
+    ("coalesce_from_env", P.COALESCE_ENV, "0.4", P.ConfigError),
+    ("coalesce_from_env", P.COALESCE_ENV, "3.1", P.ConfigError),
+    ("coalesce_from_env", P.COALESCE_ENV, "1", P.ConfigError),
+    ("coalesce_from_env", P.COALESCE_ENV, "1.50", P.ConfigError),
+    ("coalesce_from_env", P.COALESCE_ENV, " 1.5", P.ConfigError),
+    ("coalesce_from_env", P.COALESCE_ENV, "x", P.ConfigError),
 ])
 def test_the_settings(monkeypatch, fn, env, value, expected):
     if value is None:
@@ -89,8 +109,9 @@ def test_the_settings(monkeypatch, fn, env, value, expected):
 
 @pytest.mark.parametrize("env, value", [
     (P.REFRESH_ENV, "partial"), (P.IDLE_ENV, "5"), (P.KEY_ENV, "on"),
+    (P.STRIP_WINDOW_ENV, "maybe"), (P.COALESCE_ENV, "0.4"),
 ])
-@pytest.mark.parametrize("argv", [[], ["--clear"], ["--selftest"]])
+@pytest.mark.parametrize("argv", [[], ["--clear"], ["--selftest"], ["--paint", "-"]])
 def test_a_bad_new_setting_exits_78_without_touching_hardware(
         valid_env, monkeypatch, no_driver, guarded_main, env, value, argv):
     monkeypatch.setattr(P.os, "geteuid", lambda: 1000)
@@ -110,6 +131,12 @@ def test_power_off_ignores_the_new_settings(monkeypatch, guarded_main):
     assert got == [None]
 
 
+def test_the_glass_constants_are_pinned():
+    assert (P.FULL_EVERY, P.FAST_EVERY, P.COALESCE_S, P.STRIP_READ_S, P.FORCE_REPAINT_S,
+            P.FORCE_REPAINT_DAY_S, P.DAY_SLACK_S, P.KEY_BURST, P.KEY_REFILL_S, P.FACE) == (
+            5, 5, 1.5, 0.5, 82_800, 90_000, 30, 12, 50, "desk")
+
+
 # ── the fetch contract ───────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("kwargs, tail", [
@@ -120,6 +147,7 @@ def test_power_off_ignores_the_new_settings(monkeypatch, guarded_main):
     ({"mode": "calendar", "tabs": True}, "&mode=calendar&tabs=1"),
     ({"screen": "confirm", "tabs": True, "mode": "habits"},
      "&mode=habits&tabs=1&screen=confirm"),
+    ({"mode": "now", "tabs": True, "face": "desk"}, "&mode=now&tabs=1&face=desk"),
 ])
 def test_the_request_target(kwargs, tail):
     base = P.PATH_FMT % "tok" + "?" + P.QUERY
@@ -229,6 +257,81 @@ def test_a_legacy_fetch_ignores_the_view_headers():
     assert _target(server) == P.request_target("t" * 43)
 
 
+DAY_HEADERS = [("x-display-day", "2026-11-29"), ("x-display-day-ends-in", "3600")]
+
+
+def test_a_view_fetch_can_ask_for_the_desk_face():
+    result, server = _fetch([F.raw_response(200, VIEW, BODY, "OK")], mode="now", tabs=True,
+                            face=P.FACE)
+    assert _target(server) == P.request_target("t" * 43, mode="now", tabs=True, face="desk")
+    assert _target(server).endswith("&mode=now&tabs=1&face=desk")
+    assert isinstance(result, P.Frame)
+
+
+def test_the_days_headers_come_with_a_200():
+    reply = F.raw_response(200, VIEW + DAY_HEADERS, BODY, "OK")
+    result, _ = _fetch([reply], mode="now", tabs=True)
+    assert (result.day, result.day_ends_s) == ("2026-11-29", 3600)
+    result, _ = _fetch([F.raw_response(200, VIEW, BODY, "OK")], mode="now", tabs=True)
+    assert (result.day, result.day_ends_s) == (None, None)
+
+
+def test_the_days_headers_come_with_a_304():
+    tag = GOOD[2][1]
+    reply = F.raw_response(304, [("etag", tag), ("x-display-refresh-seconds", "300")]
+                           + DAY_HEADERS + [("content-length", "0")], b"")
+    result, _ = _fetch([reply], etag=tag, mode="now", tabs=True)
+    assert result == P.NotModified(tag, 300, day="2026-11-29", day_ends_s=3600)
+
+
+def test_the_legacy_fetch_reads_the_days_headers_too():
+    result, _ = _fetch([F.raw_response(200, GOOD + DAY_HEADERS, BODY, "OK")])
+    assert (result.day, result.day_ends_s) == ("2026-11-29", 3600)
+
+
+def test_a_screen_fetch_ignores_the_days_headers():
+    reply = F.raw_response(200, SCREEN + DAY_HEADERS, BODY, "OK")
+    result, _ = _fetch([reply], screen="confirm")
+    assert isinstance(result, P.Frame)
+    assert (result.day, result.day_ends_s) == (None, None)
+
+
+@pytest.mark.parametrize("headers, day, ends", [
+    ([("x-display-day", "2026-11-29"), ("x-display-day", "2026-11-30"),
+      ("x-display-day-ends-in", "3600")], None, 3600),
+    ([("x-display-day", "2026-11-29"), ("x-display-day-ends-in", "3600"),
+      ("x-display-day-ends-in", "3600")], "2026-11-29", None),
+])
+def test_a_days_header_sent_twice_reads_as_absent(headers, day, ends):
+    result, _ = _fetch([F.raw_response(200, VIEW + headers, BODY, "OK")], mode="now",
+                       tabs=True)
+    assert isinstance(result, P.Frame)
+    assert (result.day, result.day_ends_s) == (day, ends)
+
+
+def test_a_bad_days_header_never_refuses_the_frame():
+    reply = F.raw_response(200, VIEW + [("x-display-day", "29/11/2026"),
+                                        ("x-display-day-ends-in", "soon")], BODY, "OK")
+    result, _ = _fetch([reply], mode="now", tabs=True)
+    assert result == P.Frame(BODY, GOOD[2][1], 300, strip=(440, 480), mode="now")
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("2026-11-29", "2026-11-29"), ("2026-13-01", None), ("2026-11-32", None),
+    ("29/11/2026", None), (" 2026-11-29", None), (None, None),
+])
+def test_parse_day(value, expected):
+    assert P.parse_day(value) == expected
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("0", 0), ("3600", 3600), ("90000", 90000), ("90001", None), ("-5", None),
+    ("1e3", None), ("", None), (None, None),
+])
+def test_parse_day_ends(value, expected):
+    assert P.parse_day_ends(value) == expected
+
+
 @pytest.mark.parametrize("status, headers, code", [
     (422, [("x-display-error", "views-off")], "views-off"),
     (422, [], None),
@@ -260,8 +363,8 @@ def test_a_version_1_record_migrates():
     assert P.parse_state(_raw(v1)) == P.State(
         etag=etag(1), glass_sha256=sha(frame(1)), painted_end_bt=1000.0,
         painted_wall=W0, attempt_start_bt=995.0, complete=True, view=None,
-        fast_count=P.FULL_EVERY, off=False, full_end_bt=1000.0, full_wall=W0,
-        quick_disabled=False)
+        fast_count=P.FAST_EVERY, off=False, full_end_bt=1000.0, full_wall=W0,
+        quick_disabled=False, partial_count=P.FULL_EVERY, full_day=None)
 
 
 @pytest.mark.parametrize("v1", [
@@ -273,19 +376,41 @@ def test_an_incomplete_version_1_record_migrates_with_no_full_refresh(v1):
     s = P.parse_state(_raw(v1))
     assert s is not None and s.complete is False
     assert (s.full_end_bt, s.full_wall) == (None, None)
-    assert (s.view, s.fast_count, s.off, s.quick_disabled) == (None, P.FULL_EVERY,
+    assert (s.view, s.fast_count, s.off, s.quick_disabled) == (None, P.FAST_EVERY,
                                                                False, False)
+    assert (s.partial_count, s.full_day) == (P.FULL_EVERY, None)
 
 
-def test_a_version_2_record_round_trips(tmp_path):
+def test_a_version_3_record_round_trips(tmp_path):
     s = P.State(etag=etag(7), glass_sha256=sha(frame(7)), painted_end_bt=1234.5,
                 painted_wall=W0 + 1234.5, attempt_start_bt=1230.0, complete=True,
                 view="calendar", fast_count=1000, off=True, full_end_bt=1000.0,
-                full_wall=W0 + 1000.0, quick_disabled=True)
+                full_wall=W0 + 1000.0, quick_disabled=True, partial_count=1000,
+                full_day="2026-11-29")
     assert P.save_state(tmp_path, s)
-    assert json.loads((tmp_path / P.STATE_FILE).read_bytes())["version"] == 2
+    assert json.loads((tmp_path / P.STATE_FILE).read_bytes())["version"] == 3
     assert P.load_state(tmp_path) == s
     assert P.parse_state(_raw(V2)) is not None
+
+
+def test_a_version_2_record_migrates_with_a_full_refresh_due():
+    s = P.parse_state(_raw(V2))
+    assert (s.partial_count, s.fast_count, s.full_day) == (P.FULL_EVERY, P.FAST_EVERY, None)
+    assert (s.view, s.full_end_bt, s.full_wall, s.etag, s.off) == (
+        "now", 800.0, W0 - 200, etag(1), False)
+
+
+V3 = {**V2, "version": 3, "partial_count": 1, "full_day": "2026-11-29"}
+
+
+@pytest.mark.parametrize("field, value", [
+    ("partial_count", -1), ("partial_count", 1001), ("partial_count", True),
+    ("partial_count", None), ("full_day", "x"), ("full_day", 20261129),
+    ("full_day", ""),
+])
+def test_each_invalid_version_3_field_makes_the_record_unknown(field, value):
+    assert P.parse_state(_raw(V3)) is not None      # the positive control
+    assert P.parse_state(_raw({**V3, field: value})) is None
 
 
 @pytest.mark.parametrize("field, value", [
@@ -313,7 +438,7 @@ def test_a_version_2_record_with_a_nan_time_is_unknown():
                                           b'"full_end_bt": NaN')) is None
 
 
-@pytest.mark.parametrize("version", [0, 3, "2", 2.5, True, None])
+@pytest.mark.parametrize("version", [0, 4, "3", 2.5, True, None])
 def test_an_unknown_version_is_unknown(version):
     assert P.parse_state(_raw({**V2, "version": version})) is None
 
@@ -366,6 +491,18 @@ def test_an_earlier_boots_times_are_each_rewritten_as_boot_time_zero(
     assert (seen[0].painted_end_bt, seen[0].full_end_bt) == (want_painted, want_full)
 
 
+def test_the_forced_repaint_waits_25_hours_once_a_day_is_recorded():
+    s = P.State(complete=True, full_end_bt=NOW_BT - 1000.0)
+    assert P.force_repaint_s(s) == 82_800
+    sd = dataclasses.replace(s, full_day="2026-11-29")
+    assert P.force_repaint_s(sd) == 90_000
+    assert P.forced_due(s, NOW_BT - 1000.0 + 82_800, NOW_WALL, False) is True
+    assert P.forced_due(sd, NOW_BT - 1000.0 + 82_800, NOW_WALL, False) is False
+    assert P.forced_due(sd, NOW_BT - 1000.0 + 90_000, NOW_WALL, False) is True
+    assert P.force_poll_at(sd, NOW_BT, NOW_WALL, False) == NOW_BT - 1000.0 + 90_000
+    assert P.force_poll_at(s, NOW_BT, NOW_WALL, False) == NOW_BT - 1000.0 + 82_800
+
+
 # ── _paint() ─────────────────────────────────────────────────────────────────
 
 class PartialPanel(FakePanel):
@@ -379,11 +516,11 @@ class PartialPanel(FakePanel):
             self.peek()
         super().display(frame_)
 
-    def display_partial(self, old, new):
+    def display_partial(self, old, new, rows=None, pt_scan=1):
         if self.peek:
             self.peek()
         self.partials.append((old, new))
-        super().display_partial(old, new)
+        super().display_partial(old, new, rows, pt_scan)
 
 
 def _deps(tmp_path, clock, panel):
@@ -395,11 +532,14 @@ def _deps(tmp_path, clock, panel):
 PREV = P.State(etag=etag(1), glass_sha256=sha(frame(1)), painted_end_bt=500.0,
                painted_wall=W0 + 500.0, attempt_start_bt=495.0, complete=True,
                view="now", fast_count=2, off=True, full_end_bt=400.0,
-               full_wall=W0 + 400.0, quick_disabled=True)
+               full_wall=W0 + 400.0, quick_disabled=True, partial_count=1,
+               full_day="2026-11-28")
 
 
-@pytest.mark.parametrize("kind, count", [("full", 0), ("fast", 3), ("partial", 3)])
-def test_the_write_ahead_record_carries_what_outlives_a_refresh(tmp_path, kind, count):
+@pytest.mark.parametrize("kind, partial_count, fast_count", [
+    ("full", 0, 0), ("fast", 1, 3), ("partial", 2, 2)])
+def test_the_write_ahead_record_carries_what_outlives_a_refresh(
+        tmp_path, kind, partial_count, fast_count):
     clock = Clock(1000.0)
     seen = []
     panel = PartialPanel(clock, peek=lambda: seen.append(P.load_state(tmp_path)))
@@ -408,8 +548,9 @@ def test_the_write_ahead_record_carries_what_outlives_a_refresh(tmp_path, kind, 
              old=frame(1) if kind == "partial" else None)
     assert seen == [P.State(
         etag=None, glass_sha256=None, painted_end_bt=500.0, painted_wall=W0 + 500.0,
-        attempt_start_bt=1000.0, complete=False, view=None, fast_count=count,
-        off=False, full_end_bt=400.0, full_wall=W0 + 400.0, quick_disabled=True)]
+        attempt_start_bt=1000.0, complete=False, view=None, fast_count=fast_count,
+        off=False, full_end_bt=400.0, full_wall=W0 + 400.0, quick_disabled=True,
+        partial_count=partial_count, full_day="2026-11-28")]
 
 
 def test_a_full_refresh_records_itself_as_the_last_full_one(tmp_path, caplog):
@@ -417,7 +558,8 @@ def test_a_full_refresh_records_itself_as_the_last_full_one(tmp_path, caplog):
     panel = PartialPanel(clock)
     with caplog.at_level(logging.INFO):
         done, end = P._paint(_deps(tmp_path, clock, panel), PREV, frame(2),
-                             etag=etag(2), view="calendar", kind="full", off=True)
+                             etag=etag(2), view="calendar", kind="full", off=True,
+                             day="2026-11-29")
     assert panel.modes == ["full"]
     assert panel.names() == ["init", "display", "sleep"]
     assert end == pytest.approx(clock.t)
@@ -425,9 +567,34 @@ def test_a_full_refresh_records_itself_as_the_last_full_one(tmp_path, caplog):
         etag=etag(2), glass_sha256=sha(frame(2)), painted_end_bt=end,
         painted_wall=W0 + end, attempt_start_bt=1000.0, complete=True,
         view="calendar", fast_count=0, off=True, full_end_bt=end,
-        full_wall=W0 + end, quick_disabled=True)
+        full_wall=W0 + end, quick_disabled=True, partial_count=0,
+        full_day="2026-11-29")
     assert P.load_state(tmp_path) == done
-    assert any(re.fullmatch(r"painted 00000000 \(full\) in \d+\.\d s", r.getMessage())
+    assert any(re.fullmatch(r"painted 00000000 \(full\) in \d+\.\d s, refresh "
+                            + f"{panel.last_refresh_s:.2f} s", r.getMessage())
+               for r in caplog.records)
+
+
+def test_the_painted_line_says_when_the_refresh_phase_is_unknown(tmp_path, caplog):
+    class NoRefreshTime(PartialPanel):
+        def display(self, frame_):
+            super().display(frame_)
+            self.last_refresh_s = None
+
+    clock = Clock(1000.0)
+    with caplog.at_level(logging.INFO):
+        P._paint(_deps(tmp_path, clock, NoRefreshTime(clock)), PREV, frame(2),
+                 etag=etag(2), view="now", kind="full")
+    assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("painted")
+            ] == ["painted 00000000 (full) in 4.7 s, refresh unknown"]
+
+
+def test_a_label_names_a_picture_that_has_no_etag(tmp_path, caplog):
+    clock = Clock(1000.0)
+    with caplog.at_level(logging.INFO):
+        P._paint(_deps(tmp_path, clock, PartialPanel(clock)), PREV, frame(2), etag=None,
+                 view=None, kind="full", label="now strip")
+    assert any(r.getMessage().startswith("painted now strip (full) in ")
                for r in caplog.records)
 
 
@@ -441,19 +608,24 @@ def test_a_fast_or_partial_refresh_counts_and_leaves_the_full_one(tmp_path, kind
                          view=None, kind=kind, old=old)
     assert panel.modes == [kind]
     assert panel.partials == ([(frame(1), frame(2))] if kind == "partial" else [])
-    assert done.fast_count == 3
-    assert (done.full_end_bt, done.full_wall) == (400.0, W0 + 400.0)
+    # Only its own counter moves.
+    assert (done.partial_count, done.fast_count) == ((2, 2) if kind == "partial" else (1, 3))
+    assert (done.full_end_bt, done.full_wall, done.full_day) == (
+        400.0, W0 + 400.0, "2026-11-28")
     assert (done.painted_end_bt, done.painted_wall) == (end, None)
     assert (done.etag, done.view, done.off) == (None, None, False)
     assert done.glass_sha256 == sha(frame(2))
 
 
-def test_fast_count_saturates_at_1000(tmp_path):
+def test_the_counts_saturate_at_1000(tmp_path):
     clock = Clock(1000.0)
-    prev = P.State(fast_count=1000)
-    done, _ = P._paint(_deps(tmp_path, clock, PartialPanel(clock)), prev, frame(2),
-                       etag=None, view=None, kind="fast")
-    assert done.fast_count == 1000
+    prev = P.State(fast_count=1000, partial_count=1000)
+    d = _deps(tmp_path, clock, PartialPanel(clock))
+    done, _ = P._paint(d, prev, frame(2), etag=None, view=None, kind="fast")
+    assert (done.fast_count, done.partial_count) == (1000, 1000)
+    done, _ = P._paint(d, prev, frame(2), etag=None, view=None, kind="partial",
+                       old=frame(1))
+    assert (done.fast_count, done.partial_count) == (1000, 1000)
 
 
 def test_a_failing_refresh_leaves_the_write_ahead_record(tmp_path):
@@ -465,7 +637,19 @@ def test_a_failing_refresh_leaves_the_write_ahead_record(tmp_path):
     assert "abort" in panel.names()
     s = P.load_state(tmp_path)
     assert (s.complete, s.attempt_start_bt, s.fast_count) == (False, 1000.0, 3)
+    assert s.partial_count == 1
     assert (s.etag, s.view, s.glass_sha256) == (None, None, None)
+
+
+def test_a_partial_hands_its_rows_to_the_panel(tmp_path):
+    clock = Clock(1000.0)
+    panel = PartialPanel(clock)
+    P._paint(_deps(tmp_path, clock, panel), PREV, frame(2), etag=None, view=None,
+             kind="partial", old=frame(1), rows=(436, 480))
+    assert panel.rows == [(436, 480)] and panel.pt_scans == [1]
+    P._paint(_deps(tmp_path, clock, panel), PREV, frame(2), etag=None, view=None,
+             kind="partial", old=frame(1), rows=(436, 480), pt_scan=0)
+    assert panel.pt_scans == [1, 0]
 
 
 def test_a_partial_without_the_old_bytes_raises_before_anything(tmp_path):
@@ -890,20 +1074,45 @@ def tick(ui, now, gate_open=True, floor_at=0.0):
 def test_taps_cycle_the_views_and_queue_one_page():
     ui = P.Ui(P.TODAY, 0.0, 0)
     assert ui.tap(9.9, 10.0) == [P.Strip("now")]
-    assert (ui.page_needed, ui.page_due, ui.last_key) == (True, 10.5, 10.0)
+    assert (ui.page_needed, ui.page_due, ui.last_key) == (True, 10.0 + P.COALESCE_S, 10.0)
     assert ui.tap(10.1, 10.2) == [P.Strip("calendar")]
-    assert ui.page_due == pytest.approx(10.7)
+    assert ui.page_due == pytest.approx(10.2 + P.COALESCE_S)
     assert ui.tap(10.3, 10.4) == [P.Strip("habits")]
-    assert tick(ui, 10.8) == []
-    assert ui.next_deadline(False) == pytest.approx(10.9)
-    assert tick(ui, 10.95) == [P.Page("habits")]
+    assert tick(ui, 10.4 + P.COALESCE_S - 0.1) == []
+    assert ui.next_deadline(False) == pytest.approx(10.4 + P.COALESCE_S)
+    assert tick(ui, 10.45 + P.COALESCE_S) == [P.Page("habits")]
     assert ui.page_due is None and ui.page_needed
-    assert tick(ui, 11.0) == []         # never re-emitted
+    assert tick(ui, 11.0 + P.COALESCE_S) == []         # never re-emitted
     assert ui.next_deadline(False) is None
     ui.painted_view("now")
     assert ui.page_needed
     ui.painted_view("habits")
     assert not ui.page_needed
+
+
+def test_a_strip_on_the_glass_holds_its_page_back_at_least_strip_read_s():
+    ui = P.Ui(P.TODAY, 0.0, 0)
+    ui.tap(9.9, 10.0)
+    assert ui.strip_shown(11.2) == []
+    assert ui.page_due == pytest.approx(11.2 + P.STRIP_READ_S)
+    ui.strip_shown(10.1)                # an early strip never brings the page forward
+    assert ui.page_due == pytest.approx(11.7)
+
+
+def test_strip_shown_does_nothing_outside_browse_or_with_no_page_due():
+    ui = P.Ui(P.TODAY, 0.0, 0)
+    assert ui.strip_shown(11.2) == [] and ui.page_due is None
+    ui.hold(1.0, 2.0)                   # the prompt is being drawn
+    ui.page_due = 5.0
+    ui.strip_shown(11.2)
+    assert ui.page_due == 5.0
+
+
+def test_the_coalesce_time_is_the_uis_own():
+    ui = P.Ui(P.TODAY, 0.0, 0, coalesce_s=0.5)
+    ui.tap(9.9, 10.0)
+    assert ui.page_due == pytest.approx(10.5)
+    assert P.Ui(P.TODAY, 0.0, 0).coalesce_s == P.COALESCE_S
 
 
 def test_a_hold_asks_for_the_prompt_and_drops_the_page():
@@ -1034,8 +1243,8 @@ def test_the_idle_return_needs_browse_no_page_the_gate_and_the_floor():
 
 def test_no_idle_return_while_a_page_is_due_or_a_prompt_is_up():
     ui = P.Ui("now", 0.0, 60)
-    ui.tap(99.0, 100.0)                 # now calendar, page due at 100.5
-    assert ui.next_deadline(False) == 100.5
+    ui.tap(99.0, 100.0)                 # now calendar, page due COALESCE_S later
+    assert ui.next_deadline(False) == 100.0 + P.COALESCE_S
     # Both are due by 160: the page comes first, and only then the idle return.
     assert tick(ui, 160.0) == [P.Page("calendar")]
     assert ui.next_deadline(False) == 160.0
@@ -1684,7 +1893,8 @@ def test_keytest_without_a_key_device_says_so(monkeypatch, guarded_main, capsys)
 def test_the_usage_names_every_command(guarded_main, no_driver, capsys):
     assert guarded_main(["--bogus"]) == 2
     err = capsys.readouterr().err
-    for cmd in ("--selftest", "--clear", "--power-off", "--keytest", "--reset-refresh"):
+    for cmd in ("--selftest", "--clear", "--paint FILE", "--power-off", "--keytest",
+                "--reset-refresh"):
         assert cmd in err
 
 
@@ -1706,3 +1916,75 @@ def test_a_pwr_pin_that_is_not_plain_ascii_digits_is_a_config_error(monkeypatch,
     monkeypatch.setenv(P.PWR_PIN_ENV, raw)
     with pytest.raises(P.ConfigError):
         P.pwr_pin_from_env()
+
+
+# ── --paint ──────────────────────────────────────────────────────────────────
+
+PAINT_FRAME = hashlib.sha256(b"smylte").digest() * 1500
+
+
+def test_paint_paints_a_file_in_full_and_records_it(
+        tmp_path, monkeypatch, guarded_main, valid_env, capsys):
+    monkeypatch.setattr(P.os, "geteuid", lambda: 1000)
+    hw = loop._fake_driver(monkeypatch)
+    path = tmp_path / "sheet.bin"
+    path.write_bytes(PAINT_FRAME)
+    state_dir = valid_env.parent / "state"
+    assert P.save_state(state_dir, P.State(
+        complete=True, painted_end_bt=0.0, attempt_start_bt=0.0, partial_count=3,
+        fast_count=2, full_day="2026-11-28", quick_disabled=True, etag=etag(1), view="now"))
+    assert guarded_main(["--paint", str(path)]) == 0
+    err = capsys.readouterr().err
+    s = P.load_state(state_dir)
+    assert s.glass_sha256 == sha(PAINT_FRAME) and s.complete is True
+    assert (s.etag, s.view, s.full_day) == (None, None, None)
+    assert (s.partial_count, s.fast_count, s.quick_disabled) == (0, 0, True)
+    assert s.full_end_bt == s.painted_end_bt
+    frames = [p for dc, p in hw.rec.spi() if dc == 1 and len(p) == P.BUF_BYTES]
+    assert frames == [PAINT_FRAME.translate(E.INVERT), PAINT_FRAME]
+    assert f"painted {path} (full) in " in err
+    assert f"painted {path} (sha256 {sha(PAINT_FRAME)[:8]})" in err
+
+
+def test_paint_reads_standard_input_for_a_dash(
+        tmp_path, monkeypatch, guarded_main, valid_env, capsys):
+    monkeypatch.setattr(P.os, "geteuid", lambda: 1000)
+    hw = loop._fake_driver(monkeypatch)
+    monkeypatch.setattr(P.sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(PAINT_FRAME)))
+    assert P.save_state(valid_env.parent / "state", P.State(
+        complete=True, painted_end_bt=0.0, attempt_start_bt=0.0))
+    assert guarded_main(["--paint", "-"]) == 0
+    err = capsys.readouterr().err
+    frames = [p for dc, p in hw.rec.spi() if dc == 1 and len(p) == P.BUF_BYTES]
+    assert frames == [PAINT_FRAME.translate(E.INVERT), PAINT_FRAME]
+    assert "painted stdin (full) in " in err
+
+
+@pytest.mark.parametrize("content, said", [
+    (b"", "is 0 bytes; a frame for this panel is exactly 48000"),
+    (bytes(47999), "is 47999 bytes; a frame for this panel is exactly 48000"),
+    (bytes(48001), "is more than 48000 bytes; a frame for this panel is exactly 48000"),
+])
+def test_paint_refuses_a_wrong_size_and_says_so(
+        tmp_path, monkeypatch, guarded_main, valid_env, no_driver, capsys, content, said):
+    monkeypatch.setattr(P.os, "geteuid", lambda: 1000)
+    path = tmp_path / "sheet.bin"
+    path.write_bytes(content)
+    assert guarded_main(["--paint", str(path)]) == 2
+    assert no_driver == []
+    assert said in capsys.readouterr().err
+
+
+def test_paint_refuses_an_unreadable_path_and_says_so(
+        tmp_path, monkeypatch, guarded_main, valid_env, no_driver, capsys):
+    monkeypatch.setattr(P.os, "geteuid", lambda: 1000)
+    assert guarded_main(["--paint", str(tmp_path / "missing.bin")]) == 2
+    assert no_driver == []
+    assert "cannot read" in (err := capsys.readouterr().err) and "No such file" in err
+
+
+def test_load_paint_takes_exactly_one_frame():
+    assert P.load_paint("-", io.BytesIO(PAINT_FRAME)) == PAINT_FRAME
+    for content in (b"", bytes(47999), bytes(48001)):
+        with pytest.raises(ValueError, match="a frame for this panel is exactly 48000"):
+            P.load_paint("-", io.BytesIO(content))

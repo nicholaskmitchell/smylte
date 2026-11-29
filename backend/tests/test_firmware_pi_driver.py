@@ -575,6 +575,117 @@ def test_display_partial_refuses_a_bad_frame_before_any_spi_or_gpio(bad, which):
     panel.display_partial(OLD_FRAME, FRAME)       # and the panel is still usable
 
 
+# ── the windowed partial refresh (the tab strip's rows alone) ────────────────
+
+def test_the_window_of_every_row_is_the_full_window():
+    assert E.partial_window(0, 480) == E.FULL_WINDOW
+    assert E.PT_SCAN == 0x01 == E.FULL_WINDOW[-1]
+
+
+@pytest.mark.parametrize("rows", [(436, 480), (440, 480), (0, 44), (0, 40)])
+def test_a_strip_window_is_waveshares_window_for_those_rows(rows):
+    ws = F.waveshare_partial_transfers(FRAME, 0, rows[0], 800, rows[1])
+    i = ws.index((0, b"\x90"))
+    assert b"".join(p for dc, p in ws[i + 1:i + 10]) == E.partial_window(*rows)
+
+
+def test_the_desk_strips_window_bytes():
+    assert E.partial_window(436, 480) == bytes.fromhex("0000031f01b401df01")
+    assert E.partial_window(436, 480, pt_scan=0) == bytes.fromhex("0000031f01b401df00")
+    assert E.partial_window(436, 480, pt_scan=0)[:-1] == E.partial_window(436, 480)[:-1]
+
+
+@pytest.mark.parametrize("pt_scan", [2, -1, True, False, 1.0, "1", None])
+def test_a_window_refuses_a_pt_scan_that_is_not_0_or_1(pt_scan):
+    with pytest.raises(ValueError, match="pt_scan must be 0 or 1"):
+        E.partial_window(436, 480, pt_scan)
+
+
+def test_display_partial_with_rows_sends_only_those_rows():
+    panel, rec, lines, factory, clock = F.make_panel(
+        busy=lambda n: 1 if n % 3 == 2 else 0)
+    a, b = 436 * 100, 480 * 100
+    new = OLD_FRAME[:a] + FRAME[a:]
+    panel.init("partial")
+    n = len(rec.spi(drop_status_polls=True))
+    panel.display_partial(OLD_FRAME, new, rows=(436, 480))
+    sent = rec.spi(drop_status_polls=True)[n:]
+    ws = F.waveshare_partial_transfers(new[a:b], 0, 436, 800, 480)
+    i = ws.index((0, b"\x13"))
+    ws_data = ws[i + 1][1]
+    assert ws_data[4400:] == b"\xff" * (48000 - 4400)     # Waveshare's Python pads
+    expected = (ws[:i] + [(0, b"\x10"), (1, OLD_FRAME[a:b].translate(E.INVERT))]
+                + [(0, b"\x13"), (1, ws_data[:4400])] + ws[i + 2:])
+    assert sent == expected
+    assert [len(p) for dc, p in rec.spi()[n:] if dc == 1 and len(p) != 1] == [4400, 4400]
+
+
+def test_display_partial_sends_the_window_with_the_pt_scan_it_is_given():
+    panel, rec, lines, factory, clock = F.make_panel()
+    a = 436 * 100
+    new = OLD_FRAME[:a] + FRAME[a:]
+    windows = []
+    for pt_scan in (None, 0, 1):
+        panel.init("partial")
+        n = len(rec.spi(drop_status_polls=True))
+        if pt_scan is None:
+            panel.display_partial(OLD_FRAME, new, rows=(436, 480))
+        else:
+            panel.display_partial(OLD_FRAME, new, rows=(436, 480), pt_scan=pt_scan)
+        sent = rec.spi(drop_status_polls=True)[n:]
+        i = sent.index((0, b"\x90"))
+        windows.append(b"".join(p for dc, p in sent[i + 1:i + 10]))
+        panel.sleep()
+    assert windows == [E.partial_window(436, 480), E.partial_window(436, 480, pt_scan=0),
+                       E.partial_window(436, 480)]
+    assert windows[1][-1] == 0x00 and windows[0][-1] == windows[2][-1] == 0x01
+
+
+@pytest.mark.parametrize("rows", [(480, 480), (436, 436), (-1, 10), (0, 481), [436, 480],
+                                  (436.0, 480), (True, 480), (436,), (436, 480, 1)])
+def test_display_partial_refuses_bad_rows_before_any_spi_or_gpio(rows):
+    panel, rec, lines, factory, clock = F.make_panel()
+    panel.init("partial")
+    before = list(rec.events)
+    with pytest.raises(ValueError):
+        panel.display_partial(OLD_FRAME, OLD_FRAME, rows=rows)
+    assert rec.events == before
+    panel.display_partial(OLD_FRAME, OLD_FRAME, rows=(436, 480))     # still usable
+
+
+@pytest.mark.parametrize("rows, pt_scan", [
+    ((436, 480), 2), ((436, 480), -1), ((436, 480), True), ((436, 480), 1.0),
+    ((436, 480), "1"), ((436, 480), None), (None, 0), (None, 2), (None, True),
+])
+def test_display_partial_refuses_a_bad_pt_scan_before_any_spi_or_gpio(rows, pt_scan):
+    panel, rec, lines, factory, clock = F.make_panel()
+    panel.init("partial")
+    before = list(rec.events)
+    with pytest.raises(ValueError, match="pt_scan must be 0 or 1"):
+        panel.display_partial(OLD_FRAME, OLD_FRAME, rows=rows, pt_scan=pt_scan)
+    assert rec.events == before
+    panel.display_partial(OLD_FRAME, OLD_FRAME, rows=rows, pt_scan=1)    # still usable
+
+
+def test_the_full_window_keeps_waveshares_pt_scan():
+    panel, rec, lines, factory, clock = F.make_panel()
+    panel.init("partial")
+    n = len(rec.spi(drop_status_polls=True))
+    panel.display_partial(OLD_FRAME, FRAME, pt_scan=E.PT_SCAN)
+    sent = rec.spi(drop_status_polls=True)[n:]
+    i = sent.index((0, b"\x90"))
+    assert b"".join(p for dc, p in sent[i + 1:i + 10]) == E.FULL_WINDOW
+
+
+def test_display_partial_refuses_a_new_frame_that_differs_outside_its_rows():
+    panel, rec, lines, factory, clock = F.make_panel()
+    panel.init("partial")
+    before = list(rec.events)
+    with pytest.raises(ValueError, match="outside rows 436-480"):
+        panel.display_partial(OLD_FRAME, FRAME, rows=(436, 480))
+    assert rec.events == before
+
+
 # ── deadlines, timing and getting out, per mode ──────────────────────────────
 
 @pytest.mark.parametrize("mode, deadline", [

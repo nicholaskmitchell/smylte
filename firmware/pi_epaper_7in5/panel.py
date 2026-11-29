@@ -41,20 +41,22 @@
 #   * Nothing off-contract reaches the glass. A frame is painted only when every
 #     header says it is exactly the 800×480 inverted bitmap this panel takes,
 #     and the body is exactly 48,000 bytes.
-#   * A FULL refresh at least once every 23 hours, because the spec asks for one
-#     a day against ghosting, even if the server's frame has not changed. It is
-#     measured from the last full refresh: fast and partial ones do not count,
-#     and a full one is forced after every FULL_EVERY of them. Never later than
-#     23 hours after this process started, and by the wall clock when the last
-#     full refresh recorded a synced one and the clock is synced now (give or
-#     take the floor and one PING_SLICE_S to notice a sync). Like any refresh it
-#     needs its write-ahead record, so none starts while the state file cannot
-#     be written.
+#   * A FULL refresh at least once every 23 hours (25 once the server sends
+#     X-Display-Day, because midnight brings a full one), because the spec asks
+#     for one a day against ghosting, even if the server's frame has not
+#     changed. It is measured from the last full refresh: fast and partial ones
+#     do not count, and a full one is forced after every FULL_EVERY partial
+#     (strip) ones and after every FAST_EVERY fast ones, counted apart. Never
+#     later than 23 (or 25) hours after this process started, and by the wall
+#     clock when the last full refresh recorded a synced one and the clock is
+#     synced now (give or take the floor and one PING_SLICE_S to notice a
+#     sync). Like any refresh it needs its write-ahead record, so none starts
+#     while the state file cannot be written.
 #   * The key. The Pi 5's power button, read as an input device (logind is
 #     told to ignore it, so with this service stopped it does nothing). A tap
 #     shows the next view (Today, Now, Calendar): the tab strip first, as a
-#     partial refresh, then the page, as a fast one, once no tap has come for
-#     COALESCE_S. A hold (down for HOLD_S) asks "Shut down?"; a tap
+#     partial refresh, then the page, as a fast one, COALESCE_S after the last
+#     tap and at least STRIP_READ_S after its strip. A hold (down for HOLD_S) asks "Shut down?"; a tap
 #     within PROMPT_S confirms, draws the off screen and has the box powered
 #     off through a request file; otherwise the view comes back. If this
 #     process has drawn nothing yet (a restart onto an unchanged view), the
@@ -73,6 +75,7 @@
 #   panel.py               the service: fetch, compare, paint, forever
 #   panel.py --selftest    power the controller up and down; no refresh
 #   panel.py --clear       paint white (for storage), respecting the floor
+#   panel.py --paint FILE  paint a 48,000-byte frame in full, respecting the floor
 #   panel.py --power-off   drive RST/DC/PWR low; for ExecStopPost
 #   panel.py --keytest     print what the key's presses would do, for 30 s
 #   panel.py --reset-refresh   turn fast and partial refresh back on
@@ -125,6 +128,9 @@ REQUIRED_HEADERS = (
     "x-display-refresh-seconds",
 )
 USER_AGENT = "smylte-panel/1"
+# The face every view fetch asks for: the Rev E desk face (Field notes, a 44 px
+# strip). Never on a screen fetch, nor on the legacy fetch of the stored view.
+FACE = "desk"
 # The desk key's views, in the order a tap cycles them: Today, Now, Calendar.
 # These are the server's `mode` values (`?mode=`, X-Display-Mode).
 VIEWS = ("habits", "now", "calendar")
@@ -138,8 +144,13 @@ NOTICES = ("updated", "up-to-date", "update-failed")
 MIN_REFRESH_S = 180         # Waveshare: never sooner. Not configurable.
 MAX_REFRESH_S = 86_400
 FORCE_REPAINT_S = 82_800    # 23 h: repaint even an unchanged frame
+FORCE_REPAINT_DAY_S = 90_000    # 25 h, when the server sends X-Display-Day: a
+                                # backstop for a missed midnight full refresh
+DAY_SLACK_S = 30            # the routine poll comes this long after midnight
+DAY_ENDS_MAX_S = 90_000     # a local day is at most 25 h (a DST change)
 PAINT_MAX_S = 90            # >= the driver's PAINT_WORST_S (checked in CI)
-FULL_EVERY = 5              # a full refresh after this many fast or partial ones
+FULL_EVERY = 5              # a full refresh after this many partial (strip) ones
+FAST_EVERY = 5              # and after this many fast ones, counted apart
 # A panel from before Waveshare's 2023 batch takes far longer than this for a
 # partial or a fast refresh; past these, quick refresh is turned off for good.
 QUICK_PARTIAL_MAX_S = 1.0
@@ -160,6 +171,7 @@ BG_GAP_S = 2                # background fetches: at least this far apart,
 BG_RETRY_S = 60             # a failed item no sooner than this again,
 SCREEN_REVALIDATE_S = 3600  # and the cached screens refetched this often
 VIEWS_RECHECK_S = 900       # while the server will not switch views, ask again
+FACE_RECHECK_S = 900        # while it will not draw the desk face, ask again
 
 # ── the box ──────────────────────────────────────────────────────────────────
 # A Pi 5 has no RTC battery unless one is fitted, so after a power cut its
@@ -174,7 +186,7 @@ CREDENTIAL = "display-token"    # LoadCredential= name in the unit
 TOKEN_MAX_BYTES = 512
 STATE_FILE = "state.json"
 STATE_MAX_BYTES = 4096
-STATE_VERSION = 2           # version 1 files are migrated; see parse_state()
+STATE_VERSION = 3           # versions 1 and 2 are migrated; see parse_state()
 # 18 is the Driver HAT's power switch; harmless on the Pico module, where
 # GPIO18 is unconnected. `none` turns it off. Set in /etc/default/smylte-panel:
 # the unit reads that file as its EnvironmentFile, and panel-setup.sh hands the
@@ -183,6 +195,8 @@ PWR_PIN_ENV = "SMYLTE_PANEL_PWR_PIN"
 REFRESH_ENV = "SMYLTE_PANEL_REFRESH"        # fast (default) | full
 IDLE_ENV = "SMYLTE_PANEL_IDLE_RETURN_S"     # 0 (default, off) | 60–86400
 KEY_ENV = "SMYLTE_PANEL_KEY"                # auto (default) | off
+STRIP_WINDOW_ENV = "SMYLTE_PANEL_STRIP_WINDOW"  # on (default) | inside | off
+COALESCE_ENV = "SMYLTE_PANEL_COALESCE_S"        # 1.5 (default), 0.5 to 3.0
 
 # The key: the Pi 5's power button, read as an input device. logind is told to
 # leave it alone by this drop-in, which panel-setup.sh installs.
@@ -201,7 +215,9 @@ DEBOUNCE_S = 0.03       # a release sooner than this is noise
 TAP_MAX_S = 0.6         # a release by this is a tap
 HOLD_S = 1.0            # held this long is a hold
 STUCK_S = 10            # held this long is a stuck key: forget the press
-COALESCE_S = 0.5        # the page follows once no tap has come for this long
+COALESCE_S = 1.5        # the page follows once no tap has come for this long
+                        # (the default; SMYLTE_PANEL_COALESCE_S sets it),
+STRIP_READ_S = 0.5      # and never sooner than this after its strip has finished
 PROMPT_S = 10           # the "Shut down?" screen waits this long for a tap
 # The key's budget of exempt refreshes: a burst, refilled one at a time.
 KEY_BURST = 12
@@ -234,6 +250,8 @@ ETAG_RE = re.compile(r'"[\x21\x23-\x7e]{1,128}"')
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 REFRESH_RE = re.compile(r"[0-9]{1,9}")
 RETRY_RE = re.compile(r"[0-9]{1,6}")
+DAY_RE = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])")
+DAY_ENDS_RE = re.compile(r"[0-9]{1,6}")
 UPDATE_RESULT_RE = re.compile(r"([0-9]{1,10}\.[0-9]{3}) ([0-9]{1,10}\.[0-9]{3}) "
                               r"(running|updated|up-to-date|update-failed)\n")
 UPDATE_RESULT_MAX_BYTES = 96
@@ -259,12 +277,16 @@ class Frame:
     refresh_s: int
     strip: tuple[int, int] | None = None    # the tab strip's rows [y0, y1)
     mode: str | None = None                 # the view, for a view request
+    day: str | None = None                  # X-Display-Day, not on a screen
+    day_ends_s: int | None = None           # X-Display-Day-Ends-In
 
 
 @dataclasses.dataclass(frozen=True)
 class NotModified:
     etag: str
     refresh_s: int
+    day: str | None = None
+    day_ends_s: int | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -332,12 +354,14 @@ def load_token(cred_dir: str | None) -> str:
 
 
 def request_target(token: str, *, mode: str | None = None, tabs: bool = False,
-                   screen: str | None = None) -> str:
+                   screen: str | None = None, face: str | None = None) -> str:
     target = PATH_FMT % token + "?" + QUERY
     if mode:
         target += "&mode=" + mode
     if tabs:
         target += "&tabs=1"
+    if face:
+        target += "&face=" + face
     if screen:
         target += "&screen=" + screen
     return target
@@ -430,6 +454,19 @@ def clamp_refresh(value: str | None) -> int:
     return min(MAX_REFRESH_S, max(MIN_REFRESH_S, int(value)))
 
 
+def parse_day(value: str | None) -> str | None:
+    """X-Display-Day (YYYY-MM-DD), or None if absent or not one."""
+    return value if value is not None and DAY_RE.fullmatch(value) else None
+
+
+def parse_day_ends(value: str | None) -> int | None:
+    """X-Display-Day-Ends-In in seconds, or None if absent, unreadable or past
+    DAY_ENDS_MAX_S."""
+    if value is None or not DAY_ENDS_RE.fullmatch(value) or int(value) > DAY_ENDS_MAX_S:
+        return None
+    return int(value)
+
+
 def parse_retry_after(value: str | None) -> int:
     """A 429's Retry-After in seconds, held to [60 s, 1 h]; 300 if unreadable."""
     if value is None or not RETRY_RE.fullmatch(value):
@@ -446,9 +483,11 @@ class State:
     `complete` is false from the moment a refresh starts until it has ended.
     `painted_*` is the last refresh of any kind (the floor's), `full_*` the
     last full one (the 23-hour repaint's). `view` is the view whose whole
-    frame is on the glass, if one is; `fast_count` counts the fast and partial
-    refreshes since the last full one; `off` says the off screen is on the
-    glass; `quick_disabled` is the batch guard's verdict.
+    frame is on the glass, if one is; `partial_count` counts the partial
+    (strip) refreshes since the last full one and `fast_count` the fast ones;
+    `off` says the off screen is on the glass; `quick_disabled` is the batch
+    guard's verdict; `full_day` is the server's X-Display-Day when the last
+    full refresh ended, or None.
     """
     etag: str | None = None
     glass_sha256: str | None = None
@@ -462,6 +501,8 @@ class State:
     full_end_bt: float | None = None
     full_wall: float | None = None
     quick_disabled: bool = False
+    partial_count: int = 0
+    full_day: str | None = None
 
 
 def _time_field(v, limit: float) -> bool:
@@ -473,8 +514,11 @@ def parse_state(raw: bytes) -> State | None:
     """A State from the file's bytes, or None if anything about it is off.
 
     A version 1 file (no view, no refresh kinds) is migrated: no view, a full
-    refresh due next (fast_count = FULL_EVERY), and its last refresh taken as
-    the last full one, since version 1 only ever refreshed in full.
+    refresh due next (partial_count = FULL_EVERY, fast_count = FAST_EVERY), and
+    its last refresh taken as the last full one, since version 1 only ever
+    refreshed in full. A version 2 file (one count for fast and partial
+    refreshes together) keeps its fields and also gets a full refresh due next,
+    with no recorded day.
     """
     if len(raw) > STATE_MAX_BYTES:
         return None
@@ -485,7 +529,7 @@ def parse_state(raw: bytes) -> State | None:
     if not isinstance(data, dict):
         return None
     version = data.get("version")
-    if isinstance(version, bool) or version not in (1, STATE_VERSION):
+    if isinstance(version, bool) or version not in (1, 2, STATE_VERSION):
         return None
     s = State(
         etag=data.get("etag"),
@@ -495,7 +539,7 @@ def parse_state(raw: bytes) -> State | None:
         attempt_start_bt=data.get("attempt_start_bt"),
         complete=data.get("complete"),
     )
-    if version == STATE_VERSION:
+    if version >= 2:
         s = dataclasses.replace(
             s, view=data.get("view"), fast_count=data.get("fast_count"),
             off=data.get("off"), full_end_bt=data.get("full_end_bt"),
@@ -503,8 +547,7 @@ def parse_state(raw: bytes) -> State | None:
             quick_disabled=data.get("quick_disabled"))
         if s.view is not None and s.view not in VIEWS:
             return None
-        if not (isinstance(s.fast_count, int) and not isinstance(s.fast_count, bool)
-                and 0 <= s.fast_count <= 1000):
+        if not _count_ok(s.fast_count):
             return None
         if not (isinstance(s.off, bool) and isinstance(s.quick_disabled, bool)):
             return None
@@ -523,13 +566,29 @@ def parse_state(raw: bytes) -> State | None:
         return None
     if s.complete and s.painted_end_bt is None:
         return None
+    if version == STATE_VERSION:
+        s = dataclasses.replace(s, partial_count=data.get("partial_count"),
+                                full_day=data.get("full_day"))
+        if not _count_ok(s.partial_count):
+            return None
+        if s.full_day is not None and not (isinstance(s.full_day, str)
+                                           and DAY_RE.fullmatch(s.full_day)):
+            return None
+    elif version == 2:
+        s = dataclasses.replace(s, partial_count=FULL_EVERY, fast_count=FAST_EVERY,
+                                full_day=None)
     if version == 1:
         done = s.complete
         s = dataclasses.replace(
-            s, view=None, fast_count=FULL_EVERY, off=False,
+            s, view=None, fast_count=FAST_EVERY, off=False,
             full_end_bt=s.painted_end_bt if done else None,
-            full_wall=s.painted_wall if done else None, quick_disabled=False)
+            full_wall=s.painted_wall if done else None, quick_disabled=False,
+            partial_count=FULL_EVERY, full_day=None)
     return s
+
+
+def _count_ok(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 1000
 
 
 def load_state(state_dir: pathlib.Path) -> State:
@@ -615,6 +674,12 @@ def floor_ok_at(s: State, start_bt: float) -> float:
     return ended + MIN_REFRESH_S
 
 
+def force_repaint_s(s: State) -> int:
+    """How long after the last full refresh one is forced: 25 h once a full
+    refresh has recorded the server's day (midnight brings a full one), else 23 h."""
+    return FORCE_REPAINT_DAY_S if s.full_day is not None else FORCE_REPAINT_S
+
+
 def forced_due(s: State, now_bt: float, now_wall: float, synced: bool) -> bool:
     """True once 23 hours have passed since the last FULL refresh.
 
@@ -625,12 +690,13 @@ def forced_due(s: State, now_bt: float, now_wall: float, synced: bool) -> bool:
     """
     if not s.complete or s.full_end_bt is None:
         return False
-    if s.full_end_bt <= now_bt and now_bt - s.full_end_bt >= FORCE_REPAINT_S:
+    limit = force_repaint_s(s)
+    if s.full_end_bt <= now_bt and now_bt - s.full_end_bt >= limit:
         return True
-    if s.full_end_bt > now_bt and now_bt >= FORCE_REPAINT_S:
+    if s.full_end_bt > now_bt and now_bt >= limit:
         return True
     return (synced and s.full_wall is not None
-            and now_wall - s.full_wall >= FORCE_REPAINT_S)
+            and now_wall - s.full_wall >= limit)
 
 
 def force_poll_at(s: State, now_bt: float, now_wall: float,
@@ -654,13 +720,14 @@ def force_poll_at(s: State, now_bt: float, now_wall: float,
     if forced_due(s, now_bt, now_wall, synced):
         return None
     at = []
+    limit = force_repaint_s(s)
     if s.full_end_bt <= now_bt:
-        if s.full_end_bt + FORCE_REPAINT_S > now_bt:
-            at.append(s.full_end_bt + FORCE_REPAINT_S)
-    elif FORCE_REPAINT_S > now_bt:
-        at.append(float(FORCE_REPAINT_S))
+        if s.full_end_bt + limit > now_bt:
+            at.append(s.full_end_bt + limit)
+    elif limit > now_bt:
+        at.append(float(limit))
     if synced and s.full_wall is not None:
-        left = s.full_wall + FORCE_REPAINT_S - now_wall
+        left = s.full_wall + limit - now_wall
         if left > 0:
             at.append(now_bt + left)
     return min(at) if at else None
@@ -833,7 +900,8 @@ class Ui:
     the press of the hold that asked for "Shut down?".
     """
 
-    def __init__(self, view: str, start: float, idle_s: float):
+    def __init__(self, view: str, start: float, idle_s: float,
+                 coalesce_s: float = COALESCE_S):
         self.view = view
         self.mode = "browse"
         self.page_due: float | None = None
@@ -846,6 +914,7 @@ class Ui:
         self.notice_deadline: float | None = None
         self.last_key = start
         self.idle_s = idle_s
+        self.coalesce_s = coalesce_s
         # The earliest the idle return can happen: the floor, and the clock
         # gate while it is closed. Kept from the last tick() for next_deadline().
         self._idle_not_before: float | None = None
@@ -861,7 +930,7 @@ class Ui:
         if self.mode == "browse":
             self.view = VIEWS[(VIEWS.index(self.view) + 1) % len(VIEWS)]
             self.page_needed = True
-            self.page_due = now + COALESCE_S
+            self.page_due = now + self.coalesce_s
             self.last_key = now
             return [Strip(self.view)]
         if self.mode == "prompt":
@@ -908,6 +977,12 @@ class Ui:
             self.prompt_shown_bt = end_bt
             self.prompt_deadline = end_bt + PROMPT_S
             self.last_key = end_bt
+        return []
+
+    def strip_shown(self, end_bt: float) -> list:
+        """A tap's strip is on the glass: its page waits at least STRIP_READ_S."""
+        if self.mode == "browse" and self.page_due is not None:
+            self.page_due = max(self.page_due, end_bt + STRIP_READ_S)
         return []
 
     def prompt_failed(self, now: float) -> list:
@@ -1098,7 +1173,8 @@ def _read_body(resp, deadline: float, clock, tick) -> bytes | None:
 
 
 def fetch(token: str, etag: str | None, *, mode: str | None = None,
-          tabs: bool = False, screen: str | None = None, host: str = HOST,
+          tabs: bool = False, screen: str | None = None, face: str | None = None,
+          host: str = HOST,
           port: int = PORT, timeout: float = SOCKET_TIMEOUT_S,
           deadline_s: float = FETCH_DEADLINE_S, clock=time.monotonic,
           tick=lambda: None):
@@ -1124,10 +1200,14 @@ def fetch(token: str, etag: str | None, *, mode: str | None = None,
     conn = http.client.HTTPConnection(host, port, timeout=timeout)
     try:
         conn.request("GET", request_target(token, mode=mode, tabs=tabs,
-                                            screen=screen), headers=headers)
+                                            screen=screen, face=face), headers=headers)
         resp = conn.getresponse()
         items = resp.getheaders()
         status = resp.status
+        day = ends = None
+        if screen is None:
+            day = parse_day(_single(items, "x-display-day"))
+            ends = parse_day_ends(_single(items, "x-display-day-ends-in"))
         if status == 200:
             bad = check_headers(status, items, chunked=bool(resp.chunked),
                                 length=resp.length, want_mode=mode,
@@ -1147,13 +1227,14 @@ def fetch(token: str, etag: str | None, *, mode: str | None = None,
                          clamp_refresh(_single(items, "x-display-refresh-seconds")),
                          strip=strip,
                          mode=_single(items, "x-display-mode") if mode is not None
-                         else None)
+                         else None, day=day, day_ends_s=ends)
         if status == 304:
             got = _single(items, "etag")
             if etag is None or got != etag:
                 return Refused("304-etag", status)
             return NotModified(etag,
-                               clamp_refresh(_single(items, "x-display-refresh-seconds")))
+                               clamp_refresh(_single(items, "x-display-refresh-seconds")),
+                               day=day, day_ends_s=ends)
         if status == 404:
             return Gone()
         if status == 429:
@@ -1580,6 +1661,8 @@ class Deps:
     refresh: str = "fast"       # SMYLTE_PANEL_REFRESH
     idle_s: int = 0             # SMYLTE_PANEL_IDLE_RETURN_S
     key: str = "auto"           # SMYLTE_PANEL_KEY
+    strip_window: str = "on"    # SMYLTE_PANEL_STRIP_WINDOW
+    coalesce_s: float = COALESCE_S      # SMYLTE_PANEL_COALESCE_S
     holds_ok: bool = True       # False when $RUNTIME_DIRECTORY is unusable
     logind_present: bool | None = None  # the logind drop-in; None is unknown
 
@@ -1637,14 +1720,19 @@ def _failed_in(panel) -> str:
 
 def _paint(d: Deps, prev: State, frame: bytes, *, etag: str | None,
            view: str | None, kind: str, off: bool = False,
-           old: bytes | None = None) -> tuple[State | None, float]:
+           old: bytes | None = None, rows: tuple[int, int] | None = None,
+           pt_scan: int | None = None, day: str | None = None,
+           label: str | None = None) -> tuple[State | None, float]:
     """Write-ahead, then init/display/sleep. Returns (new state, end time).
 
     `kind` is "full", "fast" or "partial"; a partial needs `old`, the bytes on
     the glass. Every field of `prev` that outlives one refresh is carried
     forward: the last refresh and the last full one, and the batch guard's
-    verdict. fast_count is counted in the write-ahead record, as if the
-    refresh will complete, so a crash cannot hide one.
+    verdict. partial_count and fast_count are counted in the write-ahead
+    record, as if the refresh will complete, so a crash cannot hide one; a full
+    refresh zeroes both and records `day`, the server's. `rows` limits a
+    partial to those rows (and `pt_scan`, if given, is the window's last byte);
+    `label` is what the journal calls the picture when it has no ETag.
 
     (None, 0) means the write-ahead record could not be saved and nothing was
     sent to the panel. A panel failure raises after abort() has powered the
@@ -1653,16 +1741,24 @@ def _paint(d: Deps, prev: State, frame: bytes, *, etag: str | None,
     if kind == "partial" and old is None:
         raise ValueError("a partial refresh needs the bytes on the glass")
     start = d.boottime()
+    if kind == "full":
+        counts = {"partial_count": 0, "fast_count": 0}
+    elif kind == "partial":
+        counts = {"partial_count": min(prev.partial_count + 1, 1000)}
+    else:
+        counts = {"fast_count": min(prev.fast_count + 1, 1000)}
     attempt = dataclasses.replace(
         prev, attempt_start_bt=start, complete=False, etag=None, view=None,
-        glass_sha256=None, off=False,
-        fast_count=0 if kind == "full" else min(prev.fast_count + 1, 1000))
+        glass_sha256=None, off=False, **counts)
     if not save_state(d.state_dir, attempt):
         return None, 0.0
     try:
         d.panel.init(kind)
         if kind == "partial":
-            d.panel.display_partial(old, frame)
+            if pt_scan is None:
+                d.panel.display_partial(old, frame, rows=rows)
+            else:
+                d.panel.display_partial(old, frame, rows=rows, pt_scan=pt_scan)
         else:
             d.panel.display(frame)
         d.panel.sleep()
@@ -1677,12 +1773,14 @@ def _paint(d: Deps, prev: State, frame: bytes, *, etag: str | None,
         etag=etag, view=view, glass_sha256=hashlib.sha256(frame).hexdigest(),
         off=off)
     if kind == "full":
-        done = dataclasses.replace(done, full_end_bt=end, full_wall=wall)
+        done = dataclasses.replace(done, full_end_bt=end, full_wall=wall, full_day=day)
     if not save_state(d.state_dir, done):
         log.error("refreshed, but could not record it — a restart will wait "
                   "the full floor before the next refresh")
-    log.info("painted %s (%s) in %.1f s", etag[1:9] if etag else "white", kind,
-             end - start)
+    refresh = getattr(d.panel, "last_refresh_s", None)
+    log.info("painted %s (%s) in %.1f s, refresh %s",
+             label or (etag[1:9] if etag else "white"), kind, end - start,
+             f"{refresh:.2f} s" if refresh is not None else "unknown")
     return done, end
 
 
@@ -1693,6 +1791,9 @@ class _PanelFailed(Exception):
 # What a view fetch's refusal says about this server and this display.
 VIEWS_OFF_TOO_OLD = "smylted is too old for the desk key — update it"
 VIEWS_OFF_SETTING = "turn on Desk key for this display in Settings → Displays"
+FACE_OFF_REASON = ("the server refused face=desk (HTTP 422): it draws the desk face "
+                   "only at 800×480, turned 0 or 180; the panel shows the server's "
+                   "own face")
 
 _STOP, _FAIL, _REQUEUED = "stop", "fail", "requeued"
 
@@ -1767,7 +1868,7 @@ class _Runner:
         self.next_poll = start
         self.bucket = Bucket(tokens, start)
         self.ui = Ui(state.view if state.view in VIEWS and not self.wake else TODAY,
-                     start, d.idle_s)
+                     start, d.idle_s, d.coalesce_s)
         self.gestures = Gestures()
         self.actions: collections.deque = collections.deque()
         self.problems = _Problems(d.notify)
@@ -1781,6 +1882,13 @@ class _Runner:
         self.views = d.key == "auto"
         self.views_reason: str | None = None    # why not, for the STATUS line
         self.views_off_at: float | None = None
+        # The desk face: asked for on every view fetch until the server refuses it.
+        self.face_on = True
+        self.face_off_at: float | None = None
+        self.face_reason: str | None = None
+        # The server's day and when it ends (boot time), from its last view answer.
+        self.day: str | None = None
+        self.day_ends_at: float | None = None
         self.last_fetch_ok = False      # the last view fetch was a Frame or a 304
         self.first_fetch_ok = False
         self.painted_any = False        # any refresh by this process
@@ -1912,6 +2020,8 @@ class _Runner:
         line = _showing(self.state)
         if not self.views and self.views_reason:
             line += f" · desk key off: {self.views_reason}"
+        if not self.face_on and self.face_reason:
+            line += f" · desk face off: {self.face_reason}"
         if self.state.quick_disabled:
             line += " · fast refresh is off (see firmware/README.md)"
         for note in self.notes:
@@ -1933,6 +2043,18 @@ class _Runner:
             self.last_ping = now
         return result
 
+    def _day_changed(self) -> bool:
+        """The server's day is not the one of the last full refresh."""
+        return self.day is not None and self.day != self.state.full_day
+
+    def _note_day(self, result, now: float) -> None:
+        """The day of a view (or legacy) answer, a Frame or a 304."""
+        if result.day is not None and self.day is not None and result.day != self.day:
+            log.info("the server's day is %s: the next refresh is full", result.day)
+        self.day = result.day
+        self.day_ends_at = (now + result.day_ends_s if result.day_ends_s is not None
+                            else None)
+
     def _kind(self, purpose: str) -> str:
         """full or fast, in §4.5's order of precedence."""
         if self.d.refresh == "full" or self.state.quick_disabled:
@@ -1941,12 +2063,15 @@ class _Runner:
             return "fast"
         if purpose in ("off", "forced") or not self.painted_any:
             return "full"
-        return "full" if self.state.fast_count >= FULL_EVERY else "fast"
+        if (self.state.partial_count >= FULL_EVERY or self.state.fast_count >= FAST_EVERY
+                or self._day_changed()):
+            return "full"
+        return "fast"
 
     def _strip_ok(self, view: str) -> bool:
         cached = self.strip_cache.get(view)
         return (self.d.refresh == "fast" and not self.state.quick_disabled
-                and self.state.fast_count + 1 < FULL_EVERY
+                and self.state.partial_count < FULL_EVERY
                 and self.glass is not None and self.last_fetch_ok and self.views
                 and cached is not None and self.glass_strip is not None
                 and cached[0] == self.glass_strip)
@@ -1957,13 +2082,21 @@ class _Runner:
         y0, y1 = frame.strip
         rows = frame.body[y0 * STRIDE:y1 * STRIDE]
         cached = self.strip_cache.get(view)
-        if cached is not None and cached[1] != rows:
-            self.strip_cache = {}       # the strip changed (language?): all of it
+        if (cached is not None and cached[1] != rows) or any(
+                c[0] != frame.strip for c in self.strip_cache.values()):
+            self.strip_cache = {}       # the strip changed (language? face?): all of it
         self.strip_cache[view] = (frame.strip, rows)
 
-    def _view_result(self, result, view: str) -> bool:
-        """Book a view fetch's result. True if it turned the views off."""
+    def _view_result(self, result, view: str, face: str | None = None) -> bool:
+        """Book a view fetch's result. True if it turned the views or the desk
+        face off, so the fetch without them follows at once."""
         if isinstance(result, (Frame, NotModified)):
+            self._note_day(result, self.d.boottime())
+            if face is not None and not self.face_on:
+                log.info("the server draws the desk face again")
+                self.face_on = True
+                self.face_reason = None
+                self.strip_cache = {}
             self.last_fetch_ok = True
             self.first_fetch_ok = True
             if not self.views:
@@ -1974,6 +2107,15 @@ class _Runner:
                 self._cache_strip(view, result)
             return False
         self.last_fetch_ok = False
+        if (face is not None and isinstance(result, Refused) and result.status == 422
+                and result.code != "views-off"):
+            if self.face_on:
+                log.warning("desk face off: %s", FACE_OFF_REASON)
+                self.strip_cache = {}
+            self.face_on = False
+            self.face_off_at = self.d.boottime()
+            self.face_reason = FACE_OFF_REASON
+            return True
         reason = _views_off_reason(result)
         if reason is None:
             return False
@@ -2014,13 +2156,18 @@ class _Runner:
 
     def _draw(self, frame: bytes, *, purpose: str, kind: str, etag: str | None,
               view: str | None, off: bool = False, old: bytes | None = None,
-              strip: tuple[int, int] | None = None) -> float | None:
+              strip: tuple[int, int] | None = None,
+              label: str | None = None) -> float | None:
         """One refresh: its end time, or None if the write-ahead record could
         not be saved and nothing was sent to the panel. A panel failure is
         logged and raised as _PanelFailed."""
+        window = self.d.strip_window
+        rows = strip if kind == "partial" and window != "off" else None
         try:
             done, end = _paint(self.d, self.state, frame, etag=etag, view=view,
-                               kind=kind, off=off, old=old)
+                               kind=kind, off=off, old=old, rows=rows,
+                               pt_scan=0 if rows is not None and window == "inside" else None,
+                               day=self.day, label=label)
         except Exception as e:
             phase = _failed_in(self.d.panel)
             if isinstance(e, self.d.epd.PanelError):
@@ -2075,7 +2222,8 @@ class _Runner:
             if isinstance(item, Repaint):
                 log.info("repaint requested; it happens at the next allowed time")
                 self.state = dataclasses.replace(self.state, etag=None, glass_sha256=None,
-                                                 fast_count=FULL_EVERY)
+                                                 partial_count=FULL_EVERY,
+                                                 fast_count=FAST_EVERY)
                 self.next_poll = self.d.boottime()
                 self.glass = self.glass_strip = self.pre_prompt = None
                 self.strip_cache = {}
@@ -2189,15 +2337,17 @@ class _Runner:
         y0, y1 = self.glass_strip
         new = self.glass[:y0 * STRIDE] + self.strip_cache[view][1] + self.glass[y1 * STRIDE:]
         end = self._draw(new, purpose="strip", kind="partial", etag=None, view=None,
-                         old=self.glass, strip=self.glass_strip)
+                         old=self.glass, strip=self.glass_strip, label=f"{view} strip")
         if end is not None:
             self._take(end)
+            self.ui.strip_shown(end)
         return None
 
     def _do_page(self, action: Page):
         view = action.view
-        result = self._fetch(None, mode=view, tabs=True)
-        flipped = self._view_result(result, view)
+        face = FACE if self.face_on else None
+        result = self._fetch(None, mode=view, tabs=True, face=face)
+        flipped = self._view_result(result, view, face)
         now = self.d.boottime()
         if not isinstance(result, Frame):
             # No retry here: the routine branch fetches ui.view on its own
@@ -2245,7 +2395,8 @@ class _Runner:
         if r:
             return r
         end = self._draw(self.screens[action.kind], purpose="prompt",
-                         kind=self._kind("prompt"), etag=None, view=None)
+                         kind=self._kind("prompt"), etag=None, view=None,
+                         label=action.kind)
         if end is None:
             self.actions.extend(self.ui.prompt_failed(self.d.boottime()))
             return None
@@ -2261,7 +2412,7 @@ class _Runner:
         if "off" in self.screens:
             try:
                 self._draw(self.screens["off"], purpose="off", kind=self._kind("off"),
-                           etag=None, view=None, off=True)
+                           etag=None, view=None, off=True, label="off")
             except _PanelFailed:
                 failed = True       # powered off anyway; the panel is broken
         else:
@@ -2288,7 +2439,8 @@ class _Runner:
         if r:
             return r
         end = self._draw(self.screens["updating"], purpose="update",
-                         kind=self._kind("update"), etag=None, view=None)
+                         kind=self._kind("update"), etag=None, view=None,
+                         label="updating")
         now = self.d.boottime()
         if end is None:
             self._finish("update-failed", now, problem="could not update: the Updating "
@@ -2381,7 +2533,8 @@ class _Runner:
             self.actions.extend(self.ui.notice_skipped(self.d.boottime()))
             return None
         end = self._draw(self.screens[action.kind], purpose="notice",
-                         kind=self._kind("notice"), etag=None, view=None)
+                         kind=self._kind("notice"), etag=None, view=None,
+                         label=action.kind)
         if end is None:
             self.actions.extend(self.ui.notice_skipped(self.d.boottime()))
         else:
@@ -2457,22 +2610,31 @@ class _Runner:
             if recheck:
                 log.info("asking the server for the desk key's views again")
                 self.views_off_at = now
-            sent = self.state.etag if self.state.view == view and not forced else None
-            result = self._fetch(sent, mode=view, tabs=True)
-            flipped = self._view_result(result, view)
+            face = FACE if self.face_on else None
+            if (face is None and self.face_off_at is not None
+                    and now - self.face_off_at >= FACE_RECHECK_S):
+                log.info("asking the server for the desk face again")
+                self.face_off_at = now
+                face = FACE
+            sent = (self.state.etag if self.state.view == view and not forced
+                    and not self._day_changed() else None)
+            result = self._fetch(sent, mode=view, tabs=True, face=face)
+            flipped = self._view_result(result, view, face)
             shown = view
         else:
-            sent = self.state.etag if self.state.view is None and not forced else None
+            sent = (self.state.etag if self.state.view is None and not forced
+                    and not self._day_changed() else None)
             result = self._fetch(sent)
             flipped, shown = False, None
             if isinstance(result, (Frame, NotModified)):
                 self.first_fetch_ok = True
+                self._note_day(result, d.boottime())
         now = d.boottime()
         self.healthy = False
 
         if isinstance(result, Frame):
             sha = hashlib.sha256(result.body).hexdigest()
-            if sha == self.state.glass_sha256 and not forced:
+            if sha == self.state.glass_sha256 and not forced and not self._day_changed():
                 # Same picture under a new ETag (or a server that ignored
                 # If-None-Match): remember the tag, leave the glass alone.
                 if (result.etag, shown) != (self.state.etag, self.state.view):
@@ -2515,6 +2677,10 @@ class _Runner:
             self.problems.ok(self._healthy_line())
             self.next_poll = now + result.refresh_s
             self.healthy = True
+            if self._day_changed():
+                # A new day on the same glass: fetch it again without the ETag,
+                # at the next allowed time, and paint it in full.
+                self.next_poll = now
         else:
             self.next_poll = now + self._failure(result, now, flipped)
 
@@ -2536,6 +2702,9 @@ class _Runner:
                 force_at = force_poll_at(self.state, bt, wall, self.cap_synced)
                 if force_at is not None:
                     self.next_poll = min(self.next_poll, force_at)
+            if self.day_ends_at is not None:
+                # Midnight: the poll after it is never later than DAY_SLACK_S past it.
+                self.next_poll = min(self.next_poll, self.day_ends_at + DAY_SLACK_S)
         return None
 
     # ── background fetches (§4.8 step 6) ────────────────────────────────────
@@ -2578,8 +2747,9 @@ class _Runner:
                 save_screen(d.state_dir, name, result.body)
                 return
         else:
-            result = self._fetch(None, mode=name, tabs=True)
-            self._view_result(result, name)
+            face = FACE if self.face_on else None
+            result = self._fetch(None, mode=name, tabs=True, face=face)
+            self._view_result(result, name, face)
             if isinstance(result, Frame) and name in self.strip_cache:
                 return
         self.bg_retry[item] = d.boottime() + BG_RETRY_S
@@ -2707,6 +2877,53 @@ def clear(d: Deps) -> int:
     return EX_OK
 
 
+def load_paint(path: str, stdin=None) -> bytes:
+    """--paint's frame: the file at `path`, or standard input for "-". Raises
+    ValueError, with what is wrong, for anything but exactly BUF_BYTES."""
+    try:
+        if path == "-":
+            raw = (stdin or sys.stdin.buffer).read(BUF_BYTES + 1)
+        else:
+            with open(path, "rb") as f:
+                raw = f.read(BUF_BYTES + 1)
+    except OSError as e:
+        raise ValueError(f"cannot read {path}: {e.strerror}") from None
+    if len(raw) != BUF_BYTES:
+        size = f"{len(raw)} bytes" if len(raw) <= BUF_BYTES else f"more than {BUF_BYTES} bytes"
+        raise ValueError(
+            f"{path} is {size}; a frame for this panel is exactly {BUF_BYTES}: 800×480, "
+            "one bit per pixel, 1 = black, MSB leftmost, rows of 100 bytes "
+            "(the body of .bin?invert=1&w=800&h=480)")
+    return raw
+
+
+def paint(d: Deps, frame: bytes, name: str) -> int:
+    """Paint `frame` in full once the floor allows, for a test sheet. Records it
+    in state with no ETag and no view, so the service draws its view again at
+    its next allowed refresh."""
+    state = load_state(d.state_dir)
+    floor_at = floor_ok_at(state, d.boottime())
+    if d.boottime() < floor_at:
+        log.info("painting %s in %d s (the 180 s floor)", name,
+                 math.ceil(floor_at - d.boottime()))
+    while d.boottime() < floor_at:
+        items = d.events.wait(min(PING_SLICE_S, floor_at - d.boottime()))
+        if any(isinstance(item, Stop) for item in items):
+            log.info("stopped before painting %s", name)
+            return EX_FAIL
+    try:
+        done, _ = _paint(d, state, frame, etag=None, view=None, kind="full",
+                         label=name)
+    except Exception as e:
+        log.error("paint failed during %s: %s", _failed_in(d.panel), e)
+        return EX_FAIL
+    if done is None:
+        log.error("could not record the refresh before starting it; not painted")
+        return EX_FAIL
+    log.info("painted %s (sha256 %s)", name, done.glass_sha256[:8])
+    return EX_OK
+
+
 # ── start-up ─────────────────────────────────────────────────────────────────
 
 class _Formatter(logging.Formatter):
@@ -2787,6 +3004,31 @@ def key_from_env() -> str:
     if raw not in ("auto", "off"):
         raise ConfigError(f"{KEY_ENV}={raw!r} is not auto or off")
     return raw
+
+
+def strip_window_from_env() -> str:
+    """on (the strip's partial sends its rows alone, PT_SCAN 1), inside (the
+    same, PT_SCAN 0) or off (the whole frame)."""
+    raw = os.environ.get(STRIP_WINDOW_ENV, "").strip()
+    if not raw:
+        return "on"
+    if raw not in ("on", "inside", "off"):
+        raise ConfigError(f"{STRIP_WINDOW_ENV}={raw!r} is not on, inside or off")
+    return raw
+
+
+COALESCE_RE = re.compile(r"[0-9]\.[0-9]")
+
+
+def coalesce_from_env() -> float:
+    """Seconds from the last tap to the page: 0.5 to 3.0 with one decimal."""
+    raw = os.environ.get(COALESCE_ENV, "")
+    if not raw:
+        return COALESCE_S
+    if COALESCE_RE.fullmatch(raw) and 0.5 <= float(raw) <= 3.0:
+        return float(raw)
+    raise ConfigError(f"{COALESCE_ENV}={raw!r} is not a time from 0.5 to 3.0 s "
+                      "with one decimal")
 
 
 def state_dir_from_env() -> pathlib.Path:
@@ -2899,15 +3141,19 @@ def reset_refresh(state_dir: pathlib.Path) -> int:
     return EX_OK
 
 
-USAGE = ("usage: panel.py [--selftest | --clear | --power-off | --keytest | "
-         "--reset-refresh]")
+USAGE = ("usage: panel.py [--selftest | --clear | --paint FILE | --power-off | "
+         "--keytest | --reset-refresh]")
 
 
 def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else list(argv)
     mode = args[0] if args else "run"
-    if len(args) > 1 or mode not in ("run", "--selftest", "--clear", "--power-off",
-                                     "--keytest", "--reset-refresh"):
+    if mode == "--paint":
+        ok = len(args) == 2
+    else:
+        ok = len(args) <= 1 and mode in ("run", "--selftest", "--clear", "--power-off",
+                                         "--keytest", "--reset-refresh")
+    if not ok:
         print(USAGE, file=sys.stderr)
         return EX_USAGE
 
@@ -2947,17 +3193,26 @@ def main(argv=None) -> int:
         token = load_token(os.environ.get("CREDENTIALS_DIRECTORY")) \
             if mode == "run" else None
         state_dir = state_dir_from_env() \
-            if mode in ("run", "--clear", "--reset-refresh") else None
+            if mode in ("run", "--clear", "--paint", "--reset-refresh") else None
         # Read now, so a bad value stops the unit before the hardware is touched.
         refresh = refresh_from_env()
         idle = idle_from_env()
         key = key_from_env()
+        strip_window = strip_window_from_env()
+        coalesce_s = coalesce_from_env()
     except ConfigError as e:
         log.critical("%s", e)
         return EX_CONFIG
     fmt.token = token
     if mode == "--reset-refresh":
         return reset_refresh(state_dir)
+    picture = None
+    if mode == "--paint":
+        try:
+            picture = load_paint(args[1])
+        except ValueError as e:
+            log.error("--paint: %s", e)
+            return EX_USAGE
 
     epd = None
     try:
@@ -2998,15 +3253,19 @@ def main(argv=None) -> int:
             return EX_OK
         assert state_dir is not None
         collector = start_collector(WAIT_SIGNALS)
-        if mode == "--clear":
+        if mode in ("--clear", "--paint"):
             # Holds and the key mean nothing here: stops only.
-            return clear(Deps(state_dir=state_dir, panel=panel, epd=epd, fetch=None,
-                              events=Events(collector, sysfs_root=pathlib.Path(SYSFS_INPUT),
-                                            open_key=open_key, boottime=boottime,
-                                            key_enabled=False)))
+            once = Deps(state_dir=state_dir, panel=panel, epd=epd, fetch=None,
+                        events=Events(collector, sysfs_root=pathlib.Path(SYSFS_INPUT),
+                                      open_key=open_key, boottime=boottime,
+                                      key_enabled=False))
+            if mode == "--clear":
+                return clear(once)
+            return paint(once, picture, "stdin" if args[1] == "-" else args[1])
 
-        def do_fetch(etag, *, mode=None, tabs=False, screen=None):
-            return fetch(token, etag, mode=mode, tabs=tabs, screen=screen, tick=tick)
+        def do_fetch(etag, *, mode=None, tabs=False, screen=None, face=None):
+            return fetch(token, etag, mode=mode, tabs=tabs, screen=screen, face=face,
+                         tick=tick)
 
         # Where a power-off request goes ($RUNTIME_DIRECTORY, RuntimeDirectory=).
         raw = os.environ.get("RUNTIME_DIRECTORY", "")
@@ -3026,6 +3285,7 @@ def main(argv=None) -> int:
                         update_result=read_update_result,
                         update_present=update_present(),
                         refresh=refresh, idle_s=idle, key=key, holds_ok=holds_ok,
+                        strip_window=strip_window, coalesce_s=coalesce_s,
                         logind_present=logind_dropin_present()))
     except Exception:
         log.critical("unexpected failure", exc_info=True)

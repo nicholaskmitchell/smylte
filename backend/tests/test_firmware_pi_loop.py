@@ -88,6 +88,8 @@ class FakePanel:
         self.calls: list[tuple] = []
         self.modes: list[str] = []
         self.drawn: list[tuple[str, bytes | None, bytes]] = []    # (mode, old, new)
+        self.rows: list = []
+        self.pt_scans: list = []
         self.glass: bytes | None = None
         self.last_refresh_s: float | None = None
         self.phase = "idle"
@@ -115,7 +117,9 @@ class FakePanel:
     def display(self, frame: bytes) -> None:
         self._refresh(None, frame)
 
-    def display_partial(self, old: bytes, new: bytes) -> None:
+    def display_partial(self, old: bytes, new: bytes, rows=None, pt_scan: int = 1) -> None:
+        self.rows.append(rows)
+        self.pt_scans.append(pt_scan)
         self._refresh(old, new)
 
     def sleep(self) -> None:
@@ -145,7 +149,7 @@ class FakePanel:
         return [c[2] for c in self.calls if c[0] == "display"]
 
 
-Fetch = collections.namedtuple("Fetch", "t etag mode tabs screen")
+Fetch = collections.namedtuple("Fetch", "t etag mode tabs screen face", defaults=(None,))
 Painted = collections.namedtuple("Painted", "purpose kind t0 t1 frame exempt tokens")
 
 
@@ -343,15 +347,15 @@ class Harness:
         """(t, etag sent) of each fetch, as the tests from before views read."""
         return [(f.t, f.etag) for f in self.requests]
 
-    def fetch(self, etag, *, mode=None, tabs=False, screen=None):
+    def fetch(self, etag, *, mode=None, tabs=False, screen=None, face=None):
         # A loop that fetches without ever waiting would spin here for ever;
         # fail instead, so a regression turns CI red rather than hanging it.
         self.unwaited += 1
         assert self.unwaited <= 3, "fetched again and again without waiting"
         n = len(self.requests)
-        self.requests.append(Fetch(self.clock.t, etag, mode, tabs, screen))
+        self.requests.append(Fetch(self.clock.t, etag, mode, tabs, screen, face))
         if self.server is not None:
-            return self.server(n, etag, self.clock, mode, tabs, screen)
+            return self.server(n, etag, self.clock, mode, tabs, screen, face=face)
         if mode is not None or tabs:
             return P.Refused("mode", 200)       # no X-Display-Mode: an old server
         if screen is not None:
@@ -1542,10 +1546,12 @@ def test_power_off_never_fails_when_the_lines_cannot_be_driven(monkeypatch,
     assert guarded_main(["--power-off"]) == 0
 
 
-@pytest.mark.parametrize("argv", [["--bogus"], ["--clear", "x"]])
-def test_bad_usage_exits_2(guarded_main, no_driver, argv):
+@pytest.mark.parametrize("argv", [["--bogus"], ["--clear", "x"], ["--paint"],
+                                  ["--paint", "a", "b"]])
+def test_bad_usage_exits_2(guarded_main, no_driver, capsys, argv):
     assert guarded_main(argv) == 2
     assert no_driver == []
+    assert "--paint FILE" in capsys.readouterr().err
 
 
 def test_missing_hardware_exits_1_so_systemd_restarts_it(valid_env, monkeypatch,
@@ -1806,6 +1812,17 @@ def view_frame(view: str, ver: int = 1) -> bytes:
     return page_of(view, ver) + strip_of(view)
 
 
+DESK_STRIP = (436, 480)
+DESK_STRIP_BYTES = (DESK_STRIP[1] - DESK_STRIP[0]) * P.STRIDE
+
+
+def desk_frame(view: str, ver: int = 1) -> bytes:
+    """The desk face's view: a page and a 44-row strip, told apart from the
+    legacy layout by the strip's byte (0xB0 + the view)."""
+    return (bytes([0x10 * (P.VIEWS.index(view) + 1) + ver]) * (P.BUF_BYTES - DESK_STRIP_BYTES)
+            + bytes([0xB0 + P.VIEWS.index(view)]) * DESK_STRIP_BYTES)
+
+
 def legacy_frame(ver: int = 1) -> bytes:
     return bytes([0x60 + ver]) * P.BUF_BYTES
 
@@ -1832,14 +1849,17 @@ class Server:
     the screens; and the stored view for a legacy request."""
 
     def __init__(self, *, switchable=True, old=False, render_s=0.4, refresh_s=3600,
-                 rotation=0, refuse_screens=()):
+                 rotation=0, refuse_screens=(), desk=False, refuse_face=False, day=None):
         self.switchable, self.old = switchable, old
+        # desk: face=desk is drawn with DESK_STRIP; refuse_face: it is a 422;
+        # day(t) -> (X-Display-Day, X-Display-Day-Ends-In) or None.
+        self.desk, self.refuse_face, self.day = desk, refuse_face, day
         self.render_s, self.refresh_s, self.rotation = render_s, refresh_s, rotation
         self.refuse_screens = set(refuse_screens)
         self.version = lambda view, t: 1
         self.down: list[tuple[float, float]] = []
 
-    def __call__(self, n, sent, clock, mode, tabs, screen):
+    def __call__(self, n, sent, clock, mode, tabs, screen, face=None):
         t = clock.t
         if any(a <= t < b for a, b in self.down):
             clock.t += 0.002
@@ -1854,20 +1874,26 @@ class Server:
             return P.Frame(body, tag(body), self.refresh_s)
         clock.t += self.render_s
         strip = None
+        day, ends = self.day(t) if self.day is not None else (None, None)
         if mode is not None:
             if self.old:
                 return P.Refused("mode", 200)
             if not self.switchable:
                 return P.Refused("HTTP 422", 422, code="views-off")
-            if tabs and self.rotation in (0, 180):
+            if face is not None and self.refuse_face:
+                return P.Refused("HTTP 422", 422, code="desk-face")
+            if tabs and self.rotation in (0, 180) and face == "desk" and self.desk:
+                body, strip = desk_frame(mode, self.version(mode, t)), DESK_STRIP
+            elif tabs and self.rotation in (0, 180):
                 body, strip = view_frame(mode, self.version(mode, t)), STRIP
             else:
                 body = page_of(mode, self.version(mode, t))[:1] * P.BUF_BYTES
         else:
             body = legacy_frame(self.version(None, t))
         if sent == tag(body):
-            return P.NotModified(sent, self.refresh_s)
-        return P.Frame(body, tag(body), self.refresh_s, strip=strip, mode=mode)
+            return P.NotModified(sent, self.refresh_s, day=day, day_ends_s=ends)
+        return P.Frame(body, tag(body), self.refresh_s, strip=strip, mode=mode,
+                       day=day, day_ends_s=ends)
 
 
 class Scripted(Server):
@@ -1878,10 +1904,10 @@ class Scripted(Server):
         super().__init__(**kw)
         self.rule = rule
 
-    def __call__(self, n, sent, clock, mode, tabs, screen):
+    def __call__(self, n, sent, clock, mode, tabs, screen, face=None):
         got = self.rule(clock.t, mode, screen)
         if got is None:
-            return super().__call__(n, sent, clock, mode, tabs, screen)
+            return super().__call__(n, sent, clock, mode, tabs, screen, face=face)
         clock.t += 0.05 if screen is not None else self.render_s
         return got
 
@@ -1919,6 +1945,12 @@ def set_tokens(h: Harness, n: int):
 def set_fast_count(h: Harness, n: int):
     def poke():
         h.runner.state = dataclasses.replace(h.runner.state, fast_count=n)
+    return poke
+
+
+def set_partial_count(h: Harness, n: int):
+    def poke():
+        h.runner.state = dataclasses.replace(h.runner.state, partial_count=n)
     return poke
 
 
@@ -1996,7 +2028,7 @@ def test_t1a_a_tap_draws_the_strip_then_one_fast_page(tmp_path):
     assert old == view_frame("habits")
     assert new == page_of("habits") + strip_of("now")
     [page] = fetched(h)
-    assert page == Fetch(page.t, None, "now", True, None)
+    assert page == Fetch(page.t, None, "now", True, None, "desk")
     assert page.t >= 400.12 + P.COALESCE_S
     assert what(h.panel.glass) == "view:now"
     assert h.runner.ui.view == "now"
@@ -2019,9 +2051,9 @@ def test_t1c_three_taps_back_to_the_start_fetch_once_and_paint_nothing(tmp_path)
     waits_at_fetch = []
     server = h.server
 
-    def recording(n, sent, clock, mode, tabs, screen):
+    def recording(n, sent, clock, mode, tabs, screen, face=None):
         waits_at_fetch.append(len(h.waits))
-        return server(n, sent, clock, mode, tabs, screen)
+        return server(n, sent, clock, mode, tabs, screen, face=face)
 
     h.server = recording
     assert h.run() == 0
@@ -2246,7 +2278,7 @@ def test_an_empty_bucket_still_confirms_and_powers_off(tmp_path):
 def test_t5x_a_tap_during_its_page_fetch_drops_that_page(tmp_path):
     """M4: the page whose drain moved the view is dropped, unpainted and
     unpaid; the new view's strip and page follow, within the budget."""
-    h = desk(tmp_path, keys=tap(400) + tap(402.0), until=440, server=Server(render_s=1.0))
+    h = desk(tmp_path, keys=tap(400) + tap(402.5), until=440, server=Server(render_s=1.0))
     h.at(390, set_tokens(h, 3))
     assert h.run() == 0
     assert key_paints(h, 390) == [("strip", "partial"), ("strip", "partial"),
@@ -2791,14 +2823,16 @@ def test_t14_the_batch_guard_turns_quick_refresh_off(tmp_path):
     checks(h)
 
 
-@pytest.mark.parametrize("count, expected", [
-    (3, [("strip", "partial"), ("page", "fast"), ("prompt", "fast"), ("leave", "full")]),
-    (4, [("page", "fast"), ("prompt", "fast"), ("leave", "full")]),
-    (5, [("page", "full"), ("prompt", "fast"), ("leave", "fast")]),
+@pytest.mark.parametrize("counter, count, expected", [
+    ("fast", 3, [("strip", "partial"), ("page", "fast"), ("prompt", "fast"), ("leave", "full")]),
+    ("fast", 4, [("strip", "partial"), ("page", "fast"), ("prompt", "fast"), ("leave", "full")]),
+    ("fast", 5, [("strip", "partial"), ("page", "full"), ("prompt", "fast"), ("leave", "fast")]),
+    ("partial", 4, [("strip", "partial"), ("page", "full"), ("prompt", "fast"), ("leave", "fast")]),
+    ("partial", 5, [("page", "full"), ("prompt", "fast"), ("leave", "fast")]),
 ])
-def test_t15_full_every_five_and_the_prompt_always_fast(tmp_path, count, expected):
+def test_t15_full_every_five_and_the_prompt_always_fast(tmp_path, counter, count, expected):
     h = desk(tmp_path, keys=tap(400) + hold(420), until=460)
-    h.at(390, set_fast_count(h, count))
+    h.at(390, (set_fast_count if counter == "fast" else set_partial_count)(h, count))
     assert h.run() == 0
     assert key_paints(h, 390) == expected
     checks(h)
@@ -2845,7 +2879,7 @@ def test_a_press_blocks_a_routine_paint_until_it_is_let_go(tmp_path):
 def test_a_press_during_a_key_page_fetch_puts_the_page_back(tmp_path):
     """§4.11 M3: the drain before a paint sees the press; the action goes back
     unpainted, and the hold's prompt is the next refresh."""
-    press = 402.0
+    press = 402.5
     h = desk(tmp_path, keys=tap(400) + hold(press), until=440)
     assert h.run() == 0
     [page_fetch] = [f for f in fetched(h, 401) if f.mode is not None and f.t <= press]
@@ -2859,26 +2893,28 @@ def test_a_press_during_a_key_page_fetch_puts_the_page_back(tmp_path):
 def test_a_hold_during_a_slow_key_page_fetch_comes_before_the_page(tmp_path):
     """§4.11 M3: no paint starts while the key is down until the hold is
     seen; the page waits behind the prompt and its way back."""
-    h = desk(tmp_path, keys=tap(400) + hold(402.3, 1.3), until=440,
+    h = desk(tmp_path, keys=tap(400) + hold(402.8, 1.3), until=440,
              server=Server(render_s=1.0))
     assert h.run() == 0
-    assert not [p for p in h.painted if 402.3 <= p.t0 < 402.3 + P.HOLD_S]
+    [page_fetch] = [f for f in fetched(h, 401) if f.mode == "now"][:1]
+    assert page_fetch.t < 402.8 < page_fetch.t + 1.0      # the press lands mid-fetch
+    assert not [p for p in h.painted if 402.8 <= p.t0 < 402.8 + P.HOLD_S]
     assert key_paints(h, 400) == [("strip", "partial"), ("prompt", "fast"),
                                   ("leave", "fast"), ("page", "fast")]
     [prompt] = [p for p in h.painted if p.purpose == "prompt"]
-    assert prompt.t0 == pytest.approx(402.3 + P.HOLD_S)
+    assert prompt.t0 == pytest.approx(402.8 + P.HOLD_S)
     checks(h)
 
 
 def test_a_tap_and_a_hold_during_a_page_paint_leave_no_strip_before_the_prompt(tmp_path):
     """_collapse: a strip queued before a prompt is dropped, so the prompt
     follows the page at once."""
-    h = desk(tmp_path, keys=tap(400) + tap(402.3) + hold(402.7, 1.3), until=440)
+    h = desk(tmp_path, keys=tap(400) + tap(402.8) + hold(403.2, 1.3), until=440)
     assert h.run() == 0
     paints = [p for p in h.painted if p.t0 >= 400]
     assert [p.purpose for p in paints[:3]] == ["strip", "page", "prompt"]
     page, prompt = paints[1], paints[2]
-    assert page.t0 < 402.3 and 402.7 + 1.3 < page.t1     # both presses inside the page paint
+    assert page.t0 < 402.8 and 403.2 + 1.3 < page.t1     # both presses inside the page paint
     assert prompt.t0 == pytest.approx(page.t1)
     checks(h)
 
@@ -2926,13 +2962,14 @@ def test_a_failed_key_page_keeps_the_earlier_routine_fetch(tmp_path):
 def test_no_tick_while_the_key_is_down(tmp_path):
     """The key down holds Ui's deadlines: the first tap's page is not fetched
     under the second press, and the second strip starts at its release."""
-    h = desk(tmp_path, keys=tap(400) + tap(401.5, 0.4), until=440,
+    h = desk(tmp_path, keys=tap(400) + tap(402.0, 0.4), until=440,
              server=Server(render_s=1.0))
     assert h.run() == 0
     assert fetched(h, 401.5, mode="now") == []
     strips = [p for p in h.painted if p.purpose == "strip"]
     assert len(strips) == 2
-    assert strips[1].t0 == pytest.approx(401.9, abs=0.05)
+    assert strips[0].t1 + P.STRIP_READ_S < 402.4      # the page was due under the press
+    assert strips[1].t0 == pytest.approx(402.4, abs=0.05)
     checks(h)
 
 
@@ -3670,3 +3707,304 @@ def test_u18b_an_extended_wait_that_nothing_answers_says_how_long_it_waited(tmp_
     assert waited > P.UPDATE_START_S
     assert abs(waited - (done + P.UPDATE_WATCH_S + P.UPDATE_START_S - t2)) <= 1
     checks(h)
+
+
+# ── Rev E: the desk face, the strip window, the day ──────────────────────────
+
+PAINT_FRAME = hashlib.sha256(b"smylte").digest() * 1500
+
+
+class QuickStripPanel(FakePanel):
+    """A panel whose strip costs 0.2 s, so the coalesce time, not the strip, binds."""
+    COSTS = {**FakePanel.COSTS, "init": 0.05, "sleep": 0.05}
+    DISPLAY_COSTS = {**FakePanel.DISPLAY_COSTS, "partial": 0.1}
+
+
+def test_a_tap_draws_its_strip_windowed_and_the_page_after_strip_read_s(tmp_path):
+    h = desk(tmp_path, keys=tap(400), until=430)
+    assert h.run() == 0
+    assert key_paints(h) == [("strip", "partial"), ("page", "fast")]
+    assert h.panel.rows == [STRIP] and h.panel.pt_scans == [1]
+    strip = [p for p in h.painted if p.purpose == "strip"][0]
+    [page] = fetched(h)
+    assert page.t >= strip.t1 + P.STRIP_READ_S - 1e-9
+    assert page.t >= 400.12 + P.COALESCE_S
+    assert page.t == pytest.approx(strip.t1 + P.STRIP_READ_S, abs=0.05)    # the fake strip is slow
+    assert page.face == "desk"
+    checks(h)
+
+
+def test_strip_window_off_sends_the_whole_frame(tmp_path):
+    h = desk(tmp_path, keys=tap(400), until=430, strip_window="off")
+    assert h.run() == 0
+    assert h.panel.rows == [None] and h.panel.pt_scans == [1]
+
+
+def test_strip_window_inside_sends_the_window_with_pt_scan_0(tmp_path):
+    h = desk(tmp_path, keys=tap(400), until=430, strip_window="inside")
+    assert h.run() == 0
+    assert h.panel.rows == [STRIP] and h.panel.pt_scans == [0]
+    assert key_paints(h) == [("strip", "partial"), ("page", "fast")]
+
+
+@pytest.mark.parametrize("coalesce_s, panel_cls", [
+    (1.0, QuickStripPanel), (2.5, FakePanel), (3.0, FakePanel)])
+def test_the_page_follows_the_coalesce_time_the_deps_carry(tmp_path, coalesce_s, panel_cls):
+    clock = Clock(20.0)
+    h = desk(tmp_path, clock=clock, keys=tap(400), until=430, coalesce_s=coalesce_s,
+             panel=panel_cls(clock))
+    assert h.run() == 0
+    strip = [p for p in h.painted if p.purpose == "strip"][0]
+    [page] = fetched(h)
+    assert strip.t1 + P.STRIP_READ_S < 400.12 + coalesce_s      # it is the coalesce time that binds
+    assert page.t == pytest.approx(400.12 + coalesce_s, abs=0.05)
+
+
+def test_a_second_tap_restarts_the_coalesce_time(tmp_path):
+    clock = Clock(20.0)
+    h = desk(tmp_path, clock=clock, keys=tap(400) + tap(400.8), until=430, coalesce_s=1.0,
+             panel=QuickStripPanel(clock))
+    assert h.run() == 0
+    [page] = fetched(h)
+    assert page.t == pytest.approx(400.92 + 1.0, abs=0.1)
+    assert key_paints(h) == [("strip", "partial"), ("strip", "partial"), ("page", "fast")]
+
+
+def test_every_view_fetch_asks_for_the_desk_face_and_no_screen_fetch_does(tmp_path):
+    h = desk(tmp_path, keys=tap(400), until=430, screens=())
+    assert h.run() == 0
+    views = [f for f in h.requests if f.mode is not None]
+    screens = [f for f in h.requests if f.screen is not None]
+    assert views and screens
+    assert {f.face for f in views} == {"desk"} and {f.face for f in screens} == {None}
+
+
+def test_a_legacy_fetch_never_asks_for_the_face(tmp_path):
+    h = desk(tmp_path, until=300, server=Server(switchable=False))
+    assert h.run() == 0
+    legacy = [f for f in h.requests if f.mode is None and f.screen is None]
+    assert legacy and {f.face for f in legacy} == {None}
+
+
+def test_the_desk_faces_44_row_strip_is_the_window(tmp_path):
+    h = desk(tmp_path, keys=tap(400), until=430, server=Server(desk=True))
+    assert h.run() == 0
+    assert h.panel.rows == [DESK_STRIP]
+    mode, old, new = h.panel.drawn[-2]
+    assert old == desk_frame("habits") and new == desk_frame("habits")[:43600] + desk_frame("now")[43600:]
+    assert h.panel.glass == desk_frame("now")
+    checks(h)
+
+
+def test_a_refused_face_falls_back_at_once_and_is_asked_again_later(tmp_path, caplog):
+    srv = Server(refuse_face=True, refresh_s=300)
+    with caplog.at_level(logging.INFO):
+        h = desk(tmp_path, until=200 + P.FACE_RECHECK_S + 700, server=srv)
+        assert h.run() == 0
+    views = [f for f in h.requests if f.mode is not None and f.screen is None]
+    assert views[0].face == "desk" and views[1].face is None
+    assert views[1].t - views[0].t < 1.0
+    assert [p.purpose for p in h.painted][:1] == ["routine"]
+    assert h.painted[0].frame == view_frame("habits")
+    rechecks = [f for f in views[2:] if f.face == "desk"]
+    assert rechecks and rechecks[0].t >= views[0].t + P.FACE_RECHECK_S
+    warns = [r for r in caplog.records if "desk face off" in r.getMessage() and r.levelno == logging.WARNING]
+    assert len(warns) == 1
+    assert P.FACE_OFF_REASON in warns[0].getMessage()
+    assert any("desk face off: " + P.FACE_OFF_REASON in s for s in h.statuses())
+    checks(h)
+
+
+def test_views_off_is_not_taken_for_a_face_refusal(tmp_path):
+    h = desk(tmp_path, until=300, server=Server(switchable=False))
+    assert h.run() == 0
+    assert h.runner.face_on is True and h.runner.views is False
+
+
+def test_the_strip_is_allowed_until_the_fifth_and_the_fifth_page_is_full(tmp_path):
+    keys = [k for i in range(6) for k in tap(400 + 30 * i)]
+    h = desk(tmp_path, keys=keys, until=600)
+    assert h.run() == 0
+    assert key_paints(h) == [("strip", "partial"), ("page", "fast")] * 4 + [
+        ("strip", "partial"), ("page", "full"), ("strip", "partial"), ("page", "fast")]
+    checks(h)
+
+
+def test_no_strip_once_five_partials_and_the_page_is_full(tmp_path):
+    h = desk(tmp_path, keys=tap(400), until=430)
+    h.at(390, set_partial_count(h, P.FULL_EVERY))
+    assert h.run() == 0
+    assert key_paints(h) == [("page", "full")]
+
+
+def test_five_fast_refreshes_make_the_page_full_and_leave_the_strip(tmp_path):
+    h = desk(tmp_path, keys=tap(400), until=430)
+    h.at(390, set_fast_count(h, P.FAST_EVERY))
+    assert h.run() == 0
+    assert key_paints(h) == [("strip", "partial"), ("page", "full")]
+
+
+def _days(switch_t, ends_at):
+    """The server's day: 28 Nov until switch_t, 29 Nov after, ending at ends_at."""
+    def day(t):
+        d = "2026-11-28" if t < switch_t else "2026-11-29"
+        return d, max(0, int(ends_at - t)) if t < switch_t else int(ends_at + 86_400 - t)
+    return day
+
+
+def test_midnight_a_new_frame_is_painted_in_full_and_recorded(tmp_path):
+    srv = Server(refresh_s=3600, day=_days(5000.0, 5000.0))
+    srv.version = lambda view, t: 1 if t < 5000 else 2
+    h = desk(tmp_path, until=5200, server=srv)
+    assert h.run() == 0
+    routine = [p for p in h.painted if p.purpose == "routine"]
+    assert [p.kind for p in routine] == ["full", "full"]
+    assert 5000 + P.DAY_SLACK_S - 1 <= routine[1].t0 <= 5000 + P.DAY_SLACK_S + 1
+    assert P.load_state(tmp_path).full_day == "2026-11-29"
+    checks(h)
+
+
+def test_midnight_on_an_unchanged_frame_repaints_it_in_full(tmp_path, caplog):
+    srv = Server(refresh_s=3600, day=_days(5000.0, 5000.0))
+    with caplog.at_level(logging.INFO):
+        h = desk(tmp_path, until=5200, server=srv)
+        assert h.run() == 0
+    routine = [p for p in h.painted if p.purpose == "routine"]
+    assert [p.kind for p in routine] == ["full", "full"]
+    assert routine[1].frame == routine[0].frame
+    after = [f for f in h.requests if f.t >= 5000 and f.mode is not None]
+    assert after[0].etag is not None and after[1].etag is None     # the 304, then the forced fetch
+    assert P.load_state(tmp_path).full_day == "2026-11-29"
+    assert any(r.getMessage() == "the server's day is 2026-11-29: the next refresh is full"
+               for r in caplog.records)
+    checks(h)
+
+
+def test_midnight_full_respects_the_floor(tmp_path):
+    srv = Server(refresh_s=3600, day=_days(5000.0, 5000.0))
+    h = desk(tmp_path, keys=tap(4950), until=5400, server=srv)
+    assert h.run() == 0
+    page = [p for p in h.painted if p.purpose == "page"][0]
+    routine = [p for p in h.painted if p.purpose == "routine" and p.t0 > 4900]
+    assert routine and routine[0].kind == "full" and routine[0].t0 >= page.t1 + P.MIN_REFRESH_S - 1e-6
+    checks(h)
+
+
+def test_a_key_page_after_midnight_is_full_and_spares_the_routine_one(tmp_path):
+    srv = Server(refresh_s=3600, day=_days(5000.0, 5000.0))
+    h = desk(tmp_path, keys=tap(4950) + tap(5050), until=5600, server=srv)
+    assert h.run() == 0
+    assert key_paints(h, 4900) == [("strip", "partial"), ("page", "fast"),
+                                   ("strip", "partial"), ("page", "full")]
+    assert P.load_state(tmp_path).full_day == "2026-11-29"
+    checks(h)
+
+
+def test_midnight_on_a_legacy_display_repaints_in_full(tmp_path):
+    srv = Server(switchable=False, refresh_s=3600, day=_days(5000.0, 5000.0))
+    h = desk(tmp_path, until=5200, server=srv)
+    assert h.run() == 0
+    routine = [p for p in h.painted if p.purpose == "routine"]
+    assert [p.kind for p in routine] == ["full", "full"]
+    assert 5000 + P.DAY_SLACK_S - 1 <= routine[1].t0 <= 5000 + P.DAY_SLACK_S + 2
+    legacy = [f for f in h.requests if f.mode is None and f.screen is None and f.t >= 5000]
+    assert legacy[0].etag is not None and legacy[1].etag is None   # the 304, then the forced fetch
+    assert P.load_state(tmp_path).full_day == "2026-11-29"
+    checks(h)
+
+
+def test_the_desk_face_comes_back_after_a_recheck(tmp_path, caplog):
+    t_ok = 200 + P.FACE_RECHECK_S
+
+    class S2(Server):
+        def __call__(self, n, sent, clock, mode, tabs, screen, face=None):
+            if mode is not None and screen is None and face == "desk" and clock.t < t_ok:
+                clock.t += self.render_s
+                return P.Refused("HTTP 422", 422, code="desk-face")
+            return super().__call__(n, sent, clock, mode, tabs, screen, face=face)
+
+    with caplog.at_level(logging.INFO):
+        h = desk(tmp_path, until=t_ok + 1500, server=S2(desk=True, refresh_s=300))
+        assert h.run() == 0
+    assert len([r for r in caplog.records
+                if r.getMessage() == "the server draws the desk face again"]) == 1
+    assert h.runner.face_on is True
+    views = [f for f in h.requests if f.mode is not None and f.screen is None]
+    back = [f for f in views if f.face == "desk" and f.t >= t_ok]
+    assert back
+    assert {f.face for f in views if f.t >= back[0].t} == {"desk"}
+    assert any(p.frame == desk_frame("habits") for p in h.painted)
+    checks(h)
+
+
+def test_the_backstop_is_25_hours_with_a_day_sending_server(tmp_path):
+    srv = Server(refresh_s=86_400, day=lambda t: ("2026-11-28", 86_400))
+    h = desk(tmp_path, until=95_000, server=srv)
+    assert h.run() == 0
+    first, forced = h.painted[0], h.painted[-1]
+    assert forced.t0 >= first.t1 + P.FORCE_REPAINT_DAY_S
+    assert len(h.painted) == 2
+
+
+def test_the_backstop_is_23_hours_with_a_server_that_sends_no_day(tmp_path):
+    h = desk(tmp_path, until=95_000, server=Server(refresh_s=86_400))
+    assert h.run() == 0
+    first, forced = h.painted[0], h.painted[-1]
+    assert first.t1 + P.FORCE_REPAINT_S <= forced.t0 < first.t1 + P.FORCE_REPAINT_DAY_S
+    assert len(h.painted) == 2
+
+
+def test_paint_respects_the_floor_and_paints_in_full(tmp_path):
+    clock = Clock()
+    painted_end = clock.t - 30
+    save(tmp_path, etag=etag(1), glass_sha256=sha(frame(1)),
+         painted_end_bt=painted_end, attempt_start_bt=painted_end - 5, complete=True)
+    h = Harness(tmp_path, clock, new_frames())
+    assert P.paint(h.deps, PAINT_FRAME, "sheet.bin") == 0
+    assert init_times(h.panel)[0] >= painted_end + 180
+    assert h.panel.modes == ["full"]
+    assert h.panel.displayed() == [sha(PAINT_FRAME)]
+
+
+def test_paint_stopped_during_the_floor_does_not_claim_success(tmp_path, caplog):
+    clock = Clock()
+    painted_end = clock.t - 30
+    save(tmp_path, etag=etag(1), glass_sha256=sha(frame(1)),
+         painted_end_bt=painted_end, attempt_start_bt=painted_end - 5, complete=True)
+    h = Harness(tmp_path, clock, new_frames(), signals=[(clock.t + 20, signal.SIGTERM)])
+    with caplog.at_level(logging.INFO):
+        assert P.paint(h.deps, PAINT_FRAME, "sheet.bin") == P.EX_FAIL
+    assert h.panel.modes == []
+    assert any(r.getMessage() == "stopped before painting sheet.bin" for r in caplog.records)
+    assert not any(r.getMessage().startswith("painted ") for r in caplog.records)
+
+
+@pytest.mark.parametrize("keys, strips", [
+    (tap(400) + hold(420), ["now strip"]),
+    (tap(400) + tap(430) + hold(450), ["now strip", "calendar strip"]),
+], ids=["one-tap", "two-taps"])
+def test_the_journal_names_a_strip_and_the_screens(tmp_path, caplog, keys, strips):
+    h = desk(tmp_path, keys=keys, until=480)
+    with caplog.at_level(logging.INFO):
+        assert h.run() == 0
+    painted = [r.getMessage() for r in caplog.records if r.getMessage().startswith("painted ")]
+    assert [m[len("painted "):m.index(" (")] for m in painted if " strip (partial)" in m] == strips
+    assert any(m.startswith("painted confirm (fast)") for m in painted)
+    assert not any(m.startswith("painted white (partial)") for m in painted)
+    assert all(", refresh " in m for m in painted)
+
+
+def test_the_strip_cache_holds_one_face_only(tmp_path):
+    """A view with no cached strip yet, fetched with another face's strip rows,
+    drops the others: a splice must never mix two faces' rows."""
+    h = desk(tmp_path)
+    runner = P._Runner(h.deps)
+    legacy, desk_ = view_frame("now"), desk_frame("habits")
+    runner._cache_strip("now", P.Frame(legacy, tag(legacy), 300, strip=STRIP, mode="now"))
+    runner._cache_strip("calendar", P.Frame(legacy, tag(legacy), 300, strip=STRIP,
+                                            mode="calendar"))
+    assert set(runner.strip_cache) == {"now", "calendar"}
+    runner._cache_strip("habits", P.Frame(desk_, tag(desk_), 300, strip=DESK_STRIP,
+                                          mode="habits"))
+    assert set(runner.strip_cache) == {"habits"}
+    assert runner.strip_cache["habits"][0] == DESK_STRIP

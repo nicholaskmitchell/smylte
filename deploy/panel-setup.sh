@@ -5,6 +5,7 @@
 #   sudo ~/smylte/deploy/panel-setup.sh --rotate-token  store a new display token
 #   sudo ~/smylte/deploy/panel-setup.sh --selftest      power the panel up and down, no refresh
 #   sudo ~/smylte/deploy/panel-setup.sh --clear         paint it white (for storage) and stop
+#   sudo ~/smylte/deploy/panel-setup.sh --paint FILE    paint a 48,000-byte frame (a test sheet) and stop
 #   sudo ~/smylte/deploy/panel-setup.sh --keytest       print what the view key's presses would do
 #   sudo ~/smylte/deploy/panel-setup.sh --reset-refresh turn fast and partial refresh back on
 #   sudo ~/smylte/deploy/panel-setup.sh --update        update after a pull, unattended (what the desk key runs)
@@ -43,7 +44,7 @@ UNIT_SRC=$REPO/deploy/$UNIT_NAME
 UNIT=/etc/systemd/system/$UNIT_NAME
 CREDSTORE=/etc/credstore
 CRED=$CREDSTORE/smylte-panel-token
-# The four settings (PWR pin, refresh mode, idle return, key), written once with
+# The six settings (PWR pin, refresh mode, idle return, key, strip window, coalesce), written once with
 # their defaults. The unit reads it as its EnvironmentFile, and the one-off runs
 # below are given it too.
 PANEL_ENV=/etc/default/smylte-panel
@@ -121,9 +122,9 @@ server_checkout() {
 # ── preflight ────────────────────────────────────────────────────────────────
 # Each check prints its fix. Nothing is written until all of them pass.
 
-# The four settings in $PANEL_ENV, each printed with its effective value.
+# The six settings in $PANEL_ENV, each printed with its effective value.
 check_settings() {
-  local bad=0 v
+  local bad=0 v coal
   v=$(pwr_setting)
   if [ "${v,,}" = none ]; then
     echo "  ✓ PWR pin: none (right for the Pico module)"
@@ -147,6 +148,18 @@ check_settings() {
   case "$v" in
     auto|off) echo "  ✓ key: $v" ;;
     *) echo "  ✗ SMYLTE_PANEL_KEY in $PANEL_ENV is '$v' — set auto or off (sudoedit $PANEL_ENV)"; bad=1 ;;
+  esac
+  v=$(setting SMYLTE_PANEL_STRIP_WINDOW on)
+  case "$v" in
+    on|inside|off) echo "  ✓ strip window: $v" ;;
+    *) echo "  ✗ SMYLTE_PANEL_STRIP_WINDOW in $PANEL_ENV is '$v' — set on, inside or off (sudoedit $PANEL_ENV)"; bad=1 ;;
+  esac
+  coal=; [ -r "$PANEL_ENV" ] && coal=$(sed -n 's/^[[:space:]]*SMYLTE_PANEL_COALESCE_S[[:space:]]*=//p' "$PANEL_ENV" | tail -n 1)
+  coal=${coal#"${coal%%[![:space:]]*}"}; coal=${coal%"${coal##*[![:space:]]}"}
+  case "$coal" in *[[:space:]]*) v=$coal ;; *) v=$(setting SMYLTE_PANEL_COALESCE_S 1.5) ;; esac
+  case "$v" in
+    0.[5-9]|[12].[0-9]|3.0) echo "  ✓ coalesce: $v s" ;;
+    *) echo "  ✗ SMYLTE_PANEL_COALESCE_S in $PANEL_ENV is '$v' — set 0.5 to 3.0, one decimal (sudoedit $PANEL_ENV)"; bad=1 ;;
   esac
   return "$bad"
 }
@@ -325,7 +338,7 @@ arm_restart_trap() {
 }
 disarm_restart_trap() { trap - EXIT INT TERM; }
 
-run_oneoff() {   # $1: --selftest, --clear or --reset-refresh
+run_oneoff() {   # $1: --selftest, --clear, --paint or --reset-refresh; the rest: its arguments
   local rc=0
   ONEOFF="smylte-panel-${1#--}.service"
   systemd-run --quiet --wait --pipe --collect \
@@ -336,7 +349,7 @@ run_oneoff() {   # $1: --selftest, --clear or --reset-refresh
     -p DevicePolicy=closed -p "DeviceAllow=char-spi rw" -p "DeviceAllow=char-gpiochip rw" \
     -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes \
     -p "EnvironmentFile=-$PANEL_ENV" \
-    "$PY" -I -B "$LIB/panel.py" "$1" || rc=$?
+    "$PY" -I -B "$LIB/panel.py" "$@" || rc=$?
   ONEOFF=
   SMYLTE_PANEL_PWR_PIN=$(pwr_setting) "$PY" -I -B "$LIB/panel.py" --power-off || true
   return "$rc"
@@ -428,6 +441,10 @@ SMYLTE_PANEL_REFRESH=fast
 SMYLTE_PANEL_IDLE_RETURN_S=0
 # auto: use the key. off: leave it to the OS (a press powers the box off).
 SMYLTE_PANEL_KEY=auto
+# on: the tab strip's partial refresh sends its own rows only. inside: the same, scanning only inside them (untested). off: the whole frame.
+SMYLTE_PANEL_STRIP_WINDOW=on
+# Seconds after the last tap before the page is drawn.
+SMYLTE_PANEL_COALESCE_S=1.5
 EOF
   chown root:root "$tmp"
   chmod 0644 "$tmp"
@@ -480,7 +497,12 @@ install_files() {
 MODE=${1:-install}
 NO_SELFTEST=no
 if [ "$MODE" = "--no-selftest" ]; then MODE=install; NO_SELFTEST=yes; fi
-[ $# -le 1 ] || die "one option at a time"
+if [ "$MODE" = --paint ]; then
+  [ $# -eq 2 ] || die "--paint takes one file: --paint FILE"
+  PAINT_FILE=$2
+else
+  [ $# -le 1 ] || die "one option at a time"
+fi
 
 case "$MODE" in
   install)
@@ -614,6 +636,28 @@ case "$MODE" in
     elif [ "$WAS_ACTIVE" = yes ]; then
       start_service start
       disarm_restart_trap
+    fi
+    exit "$rc"
+    ;;
+  --paint)
+    take_lock
+    [ -f "$LIB/panel.py" ] || die "not installed — run this script without options first"
+    [ -f "$PAINT_FILE" ] && [ -r "$PAINT_FILE" ] || die "cannot read $PAINT_FILE"
+    size=$(stat -c %s -- "$PAINT_FILE")
+    [ "$size" -eq 48000 ] || die "$PAINT_FILE is $size bytes; a frame for this panel is exactly 48000 (firmware/README.md, --paint)"
+    say "paint"
+    arm_restart_trap
+    stop_service
+    # Read here, as root, and handed over on standard input: the one-off's
+    # user cannot read the owner's home.
+    rc=0; run_oneoff --paint - <"$PAINT_FILE" || rc=$?
+    systemctl reset-failed "$UNIT_NAME" 2>/dev/null || true
+    if [ "$rc" -eq 0 ]; then disarm_restart_trap; fi
+    if [ "$rc" -eq 0 ]; then echo "  ✓ painted $PAINT_FILE"
+      echo "  The service is stopped, so the glass keeps it. Start it again with:"
+      echo "  sudo systemctl start $UNIT_NAME (it draws its view 180 s or more after this paint)"
+    else
+      echo "  ✗ the paint failed (above). The service is started again if it was running before."
     fi
     exit "$rc"
     ;;

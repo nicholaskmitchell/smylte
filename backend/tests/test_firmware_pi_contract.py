@@ -13,6 +13,7 @@ sends, and loading the client and the driver touches no hardware library.
 from __future__ import annotations
 
 import ast
+import re
 import socket
 import struct
 import sys
@@ -285,7 +286,9 @@ def test_fetch_returns_the_live_frame(live, live_response, good):
     items, body, r = live_response
     result, server = _fetch(token, [good])
     assert result == P.Frame(body=body, etag=r.headers["etag"],
-                             refresh_s=P.clamp_refresh(r.headers["x-display-refresh-seconds"]))
+                             refresh_s=P.clamp_refresh(r.headers["x-display-refresh-seconds"]),
+                             day=P.parse_day(r.headers.get("x-display-day")),
+                             day_ends_s=P.parse_day_ends(r.headers.get("x-display-day-ends-in")))
     assert len(server.requests) == 1
     lines = server.requests[0].decode("latin-1").split("\r\n")
     assert lines[0] == f"GET {P.request_target(token)} HTTP/1.1"
@@ -514,7 +517,9 @@ def test_a_view_fetch_with_its_own_etag_is_not_modified(live):
     assert isinstance(first, P.Frame), first
     again, r = _live_fetch(c, token, etag=first.etag, mode="now", tabs=True)
     assert r.status_code == 304
-    assert again == P.NotModified(first.etag, first.refresh_s)
+    # day_ends_s ticks between the two requests, so it is left out.
+    assert isinstance(again, P.NotModified), again
+    assert (again.etag, again.refresh_s, again.day) == (first.etag, first.refresh_s, first.day)
 
 
 def test_a_view_fetch_of_a_display_that_does_not_switch_is_refused_as_views_off(live):
@@ -524,3 +529,78 @@ def test_a_view_fetch_of_a_display_that_does_not_switch_is_refused_as_views_off(
     assert r.status_code == 422
     assert isinstance(result, P.Refused), result
     assert (result.status, result.code) == (422, "views-off")
+
+
+# ── the desk face and the day headers ────────────────────────────────────────
+
+def test_a_desk_view_fetch_passes_the_panels_checks_with_the_desk_strip(live):
+    c, _ = live
+    token = new_switchable_display(c)
+    for mode in ("habits", "now", "calendar"):
+        r = c.get(P.request_target(token, mode=mode, tabs=True, face=P.FACE))
+        assert r.status_code == 200
+        assert P.check_headers(200, r.headers.multi_items(), length=len(r.content),
+                               want_mode=mode, want_tabs=True) is None
+        assert P.parse_tab_strip(r.headers["x-display-tab-strip"]) == (436, 480)
+        assert r.headers["x-display-format"] == "mono-hlsb-inverted"
+
+
+def test_every_view_fetch_carries_one_well_formed_day_and_ends_in(live):
+    c, token = live
+    sw = new_switchable_display(c)
+    for target in (P.request_target(token), P.request_target(sw, mode="now", tabs=True),
+                   P.request_target(sw, mode="now", tabs=True, face=P.FACE)):
+        r = c.get(target)
+        for got in (r, c.get(target, headers={"If-None-Match": r.headers["etag"]})):
+            assert got.status_code in (200, 304)
+            day = got.headers.get_list("x-display-day")
+            left = got.headers.get_list("x-display-day-ends-in")
+            assert len(day) == 1 and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day[0])
+            assert len(left) == 1 and re.fullmatch(r"[0-9]+", left[0])
+            assert 0 <= int(left[0]) <= 25 * 3600
+    r = c.get(P.request_target(sw, screen="confirm"))
+    assert "x-display-day" not in r.headers and "x-display-day-ends-in" not in r.headers
+
+
+def test_a_desk_view_fetch_is_a_frame_with_the_desk_strip_and_the_servers_day(live):
+    c, _ = live
+    token = new_switchable_display(c)
+    result, r = _live_fetch(c, token, mode="now", tabs=True, face=P.FACE)
+    assert isinstance(result, P.Frame), result
+    assert (result.mode, result.strip) == ("now", (436, 480))
+    assert result.body == r.content
+    assert result.day is not None and P.DAY_RE.fullmatch(result.day)
+    assert result.day == r.headers["x-display-day"]
+    assert 0 <= result.day_ends_s <= P.DAY_ENDS_MAX_S
+
+
+def test_a_desk_view_fetch_with_its_own_etag_is_not_modified_and_carries_the_day(live):
+    c, _ = live
+    token = new_switchable_display(c)
+    first, _ = _live_fetch(c, token, mode="now", tabs=True, face=P.FACE)
+    again, r = _live_fetch(c, token, etag=first.etag, mode="now", tabs=True, face=P.FACE)
+    assert r.status_code == 304
+    assert isinstance(again, P.NotModified), again
+    assert again.day == first.day and P.DAY_RE.fullmatch(again.day)
+    assert again.day_ends_s is not None
+
+
+def test_a_screen_fetch_has_no_day(live):
+    c, _ = live
+    token = new_switchable_display(c)
+    result, r = _live_fetch(c, token, screen="confirm")
+    assert isinstance(result, P.Frame), result
+    assert "x-display-day" not in r.headers and "x-display-day-ends-in" not in r.headers
+    assert (result.day, result.day_ends_s) == (None, None)
+
+
+def test_a_desk_view_fetch_of_a_turned_display_is_refused_and_not_as_views_off(live):
+    c, _ = live
+    token = c.post("/api/displays", json={"name": "Hall", "palette": "eink", "panel_width": 800,
+                                          "panel_height": 480, "switchable": True,
+                                          "rotation": 90}).json()["token"]
+    result, r = _live_fetch(c, token, mode="now", tabs=True, face=P.FACE)
+    assert r.status_code == 422
+    assert isinstance(result, P.Refused), result
+    assert result.status == 422 and result.code == "desk-face"
+    assert result.code != "views-off"
