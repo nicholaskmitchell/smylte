@@ -5,8 +5,10 @@ import numpy as np
 import manifold3d as mf
 
 from params import *  # noqa: F401,F403
-from geom import (S_DIR, N_DIR, unit, m_box, m_face_box, m_cyl, m_tube, m_hull, union, _m4)
+from geom import (S_DIR, N_DIR, unit, m_box, m_face_box, m_cyl, m_tube, m_hull, union, _m4, header_pin_xy)
 from printed import KEY_PLANE, pilot_positions, sock_to_key, groove_lines
+
+ROUTES = {}     # centrelines (unit frame) of the tail, the FFC and the GH lead's wires, filled by build_proxies (AF)
 
 
 def _k(u, v, w):
@@ -47,12 +49,6 @@ def ribbon(path_sn, x0, x1, t):
     return union(hulls)
 
 
-def header_pin_xy(k):
-    """Pi header pin k (1–40) in the unit frame, §3.4."""
-    col = (k - 1) // 2
-    return HEADER_PIN1[0] - HEADER_PITCH * col, HEADER_PIN1[1] + (HEADER_PITCH if k % 2 == 0 else 0.0)
-
-
 def build_proxies():
     P = {}
     # ---------------------------------------------------------------- panel, §3.1
@@ -65,23 +61,51 @@ def build_proxies():
         w = hw0 + (hw - hw0) * min(1.0, k / 6)
         path.append((cs + TAIL_FOLD_R * math.cos(math.radians(a)), cn + TAIL_FOLD_R * math.sin(math.radians(a)),
                      (TAIL_X - w, TAIL_X + w)))
-    path.append((TAIL_END_S, TAIL_RUN_N, (TAIL_X - hw, TAIL_X + hw)))
+    w = (TAIL_X - hw, TAIL_X + hw)
+    path += [(TAIL_RISE_S, TAIL_RUN_N, w), (ADAPTER_S0, ADAPTER_CONTACT_N, w), (ADAPTER_S0 + TAIL_IN, ADAPTER_CONTACT_N, w)]
     P["panel_tail"] = ribbon(path, None, None, TAIL_T)
+    ROUTES["panel_tail"] = [unit(TAIL_X, s, n) for s, n, _ in path]
 
     # ---------------------------------------------------------------- foam, §3.1 and S5
     foam = [m_face_box(x - FOAM_W / 2, x + FOAM_W / 2, *FOAM_BOTTOM_S, *FOAM_N) for x in FOAM_BOTTOM_X]   # item 8
     foam += [m_face_box(x - 5, x + 5, *FOAM_TOP_S, *FOAM_N) for x in FOAM_TOP_X]
     P["foam"] = union(foam)
 
-    # ---------------------------------------------------------------- driver HAT, §3.2
+    # ---------------------------------------------------------------- driver HAT, §3.2, in the left bay (AF)
+    def hat_box(uv, n0, n1):
+        (x0, x1), (s0, s1) = hat_f(uv)
+        return m_face_box(x0, x1, s0, s1, n0, n1)
+
     P["hat_pcb"] = m_face_box(*HAT_X, *HAT_S, *HAT_N)
-    P["hat_header"] = m_face_box(*HAT_HEADER_X, *HAT_HEADER_S, HAT_N[1], HAT_HEADER_N)
-    parts = [m_face_box(*FPC_SOCKET[0], *FPC_SOCKET[1], *FPC_SOCKET[2]),
-             m_face_box(*GH_SOCKET[0], *GH_SOCKET[1], *GH_SOCKET[2])]
-    parts += [m_face_box(*xr, *sr, HAT_N[0] - SWITCH_H, HAT_N[0]) for xr, sr in HAT_SWITCHES]
-    parts += [m_face_box(-12.0, -5.0, 30.0, 37.0, HAT_N[1], HAT_N[1] + 1.2),       # ALW TSSOP
-              m_face_box(4.0, 8.5, 32.0, 36.5, HAT_N[1], HAT_N[1] + 2.5)]          # ALW inductor
+    P["hat_header"] = hat_box(HAT_UV_HEADER, HAT_N[1], HAT_HEADER_N)
+    parts = [hat_box(HAT_UV_FPC, HAT_N[0] - 2.0, HAT_N[0]),
+             hat_box(HAT_UV_GH, HAT_N[0] - 4.3, HAT_N[0])]
+    parts += [hat_box(r, HAT_N[0] - SWITCH_H, HAT_N[0]) for r in HAT_UV_SWITCHES]
+    parts += [hat_box(HAT_UV_TSSOP, HAT_N[1], HAT_N[1] + 1.2),                      # ALW TSSOP
+              hat_box(HAT_UV_INDUCTOR, HAT_N[1], HAT_N[1] + 2.5)]                   # ALW inductor
     P["hat_parts"] = union(parts)
+
+    # ---------------------------------------------------------------- Rev D's adapter board and the FFC (AF)
+    P["adapter_pcb"] = m_face_box(*ADAPTER_X, ADAPTER_S0, ADAPTER_S1, *ADAPTER_N)
+    sx = (TAIL_X - ADAPTER_SOCKET_W / 2, TAIL_X + ADAPTER_SOCKET_W / 2)
+    fx = (ADAPTER_FFC_X - ADAPTER_SOCKET_W / 2, ADAPTER_FFC_X + ADAPTER_SOCKET_W / 2)
+    sn = (ADAPTER_N[1], ADAPTER_N[1] + ADAPTER_SOCKET_H)
+    P["adapter_parts"] = union([m_face_box(*sx, ADAPTER_S0, ADAPTER_S0 + ADAPTER_SOCKET_D, *sn),
+                                m_face_box(*fx, ADAPTER_S1 - ADAPTER_SOCKET_D, ADAPTER_S1, *sn)])
+    xa, xr, sc, n2, hw = ADAPTER_FFC_X, HAT_F_X1, FFC_S_CREASE, FFC_N + FFC_T, FFC_W / 2
+    ROUTES["ffc"] = [unit(xa, ADAPTER_S1 - FFC_IN, ADAPTER_CONTACT_N), unit(xa, ADAPTER_S1, ADAPTER_CONTACT_N),
+                     unit(xa, ADAPTER_S1 + FFC_DROP, FFC_N), unit(xa, sc, FFC_N), unit(xr + FFC_RISE, sc, n2),
+                     unit(xr, sc, HAT_CONTACT_N), unit(xr - FFC_IN, sc, HAT_CONTACT_N)]
+    rise = [unit(x, s, n + dn) for x, n in ((xr + FFC_RISE, n2), (xr, HAT_CONTACT_N))
+            for s in (sc - hw, sc + hw) for dn in (-FFC_T / 2, FFC_T / 2)]
+    P["ffc"] = union([
+        m_face_box(xa - hw, xa + hw, ADAPTER_S1 - FFC_IN, ADAPTER_S1, ADAPTER_CONTACT_N - FFC_T / 2, ADAPTER_CONTACT_N + FFC_T / 2),
+        ribbon([(ADAPTER_S1, ADAPTER_CONTACT_N, (xa - hw, xa + hw)), (ADAPTER_S1 + FFC_DROP, FFC_N, (xa - hw, xa + hw))],
+               None, None, FFC_T),
+        m_face_box(xa - hw, xa + hw, ADAPTER_S1 + FFC_DROP, sc + hw, FFC_N - FFC_T / 2, FFC_N + FFC_T / 2),
+        m_face_box(xr + FFC_RISE, xa + hw, sc - hw, sc + hw, n2 - FFC_T / 2, n2 + FFC_T / 2),
+        m_hull(rise),
+        m_face_box(xr - FFC_IN, xr, sc - hw, sc + hw, HAT_CONTACT_N - FFC_T / 2, HAT_CONTACT_N + FFC_T / 2)])
 
     # ---------------------------------------------------------------- Pi 5, §3.3
     pcb = m_box(*PI_X, *PI_Y, *PI_Z)
@@ -112,22 +136,22 @@ def build_proxies():
     # Dupont housings on the nine GH lead pins, §3.4
     gh_xy = [header_pin_xy(k) for k in GH_PINS]
     P["dupont"] = union([m_box(x - 1.27, x + 1.27, y - 1.27, y + 1.27, *DUPONT_Z) for x, y in gh_xy])
-    # GH lead: plug at the HAT, nine wires over the backer, through the roof notch, down the plate recess
-    plug = m_face_box(*GH_PLUG[0], *GH_PLUG[1], *GH_PLUG[2])
+    # GH lead (AF): plug at the driver board's -x edge, nine wires round the plug, across the left bay and behind the Pi
+    # to the header, down to the housings. GH_PASS is behind the Pi's top-left corner; GH_COMB_PASS clears P7's end.
+    (px0, px1), (ps0, ps1) = hat_f(HAT_UV_PLUG)
+    pn = sum(GH_PLUG_N) / 2
+    plug = m_face_box(px0, px1, ps0, ps1, *GH_PLUG_N)
     order = sorted(range(9), key=lambda i: -gh_xy[i][0])
     wires = []
+    ROUTES["gh_lead"] = {}
     for j, i in enumerate(order):
         xp, yp = gh_xy[i]
-        xg = -2.5 + (j - 4) * 1.1
-        xb = 50.5 + j * 1.0
-        y_run = 80.5
-        n_b = 6.9                               # on the backer's rear face (n 6.48)
-        s_b = (y_run - TOE_Y + SIN * n_b) / COS
-        on_backer = unit(xb, s_b, n_b)
-        pts = [unit(xg, GH_PLUG[1][1], n_b), unit(xg, 64.0, n_b), unit(xb, s_b - 6.0, n_b), on_backer,
-               (xb, y_run, 26.0), (xb, y_run, 3.0), (xb, 79.6, 1.5), (xp, 78.0, 1.5), (xp, yp, 1.5),
-               (xp, yp, DUPONT_Z[0])]
-        wires.append(m_tube(pts, 0.8, 8))
+        sj = (ps0 + ps1) / 2 + (j - 4) * 1.1
+        pts = [unit(px0, sj, pn), unit(px0 - 2.0, sj, pn), unit(px0 - 4.5, sj + 1.5, 12.0), unit(px0 - 2.0, sj + 3.0, 21.5),
+               np.array(GH_PASS, float), np.array(GH_COMB_PASS, float), np.array([xp, GH_RUN_Y, GH_DROP_Z]),
+               np.array([xp, yp, GH_DROP_Z]), np.array([xp, yp, DUPONT_Z[0]])]
+        ROUTES["gh_lead"][GH_PINS[i]] = pts
+        wires.append(m_tube(pts, GH_WIRE_D, 8))
     P["gh_lead"] = union([plug] + wires)
 
     # ---------------------------------------------------------------- J2 press-fit pins, housing and leads, §3.7

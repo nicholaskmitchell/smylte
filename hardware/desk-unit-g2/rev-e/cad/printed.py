@@ -1,4 +1,4 @@
-"""The printed parts P1–P6 in build123d, in assembly position (unit frame) except P5 and P6,
+"""The printed parts P1–P7 in build123d, in assembly position (unit frame) except P5 and P6,
 which are built in bed coordinates."""
 import json
 import math
@@ -10,7 +10,7 @@ from build123d import (Plane, Location, Pos, Rot, Box, Cylinder, Cone, Torus, Po
 
 from params import *  # noqa: F401,F403  (every number lives in params.py)
 from geom import (FACE, S_DIR, N_DIR, N_OUT, unit, face_box, box, prism_x, prism_sn, zcyl, slot,
-                  compound, cut_all)
+                  compound, cut_all, header_pin_xy)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -257,7 +257,6 @@ def build_rear_plate():
     for a in adds:
         plate = plate + a
     plate = cut_all(plate, [zcyl(x, y, STANDOFF_TOP - PILOT_DEPTH, STANDOFF_TOP + 1, PILOT_D) for x, y in STANDOFF_XY] +
-                    [box(ROOF_NOTCH_X[0], ROOF_NOTCH_X[1], 60.0, ROOF_NOTCH_Y, 2.5, 30.0)] +
                     # screw holes through plate and pad, counterbored from outside (1.7 left under the head)
                     [zcyl(x, y, -1, P2_T + P2_PAD_T + 1, P2_SCREW_D) for x, y in BOSS_XY] +
                     [zcyl(x, y, -1, P2_CBORE_DEPTH, P2_CBORE_D) for x, y in BOSS_XY])
@@ -299,8 +298,7 @@ def build_backer():
     b = b - prism_sn(tool, *NOTCH_X)
     for x, s in PAD_XS:
         b = b + face_box(x - PAD / 2, x + PAD / 2, s - PAD / 2, s + PAD / 2, PAD_N[0] - 0.1, PAD_N[1])
-    cuts = [face_box(x0, x1, SWITCH_POCKET_S[0], SWITCH_POCKET_S[1], BACKER_N[1] - SWITCH_POCKET_DEPTH, BACKER_N[1] + 0.1)
-            for x0, x1 in SWITCH_POCKETS_X]
+    cuts = [face_box(x0, x1, s0, s1, BACKER_N[1] - SWITCH_POCKET_DEPTH, BACKER_N[1] + 0.1) for (x0, x1), (s0, s1) in SWITCH_POCKETS]
     (gx0, gx1), (gs0, gs1), gr = GH_WIN
     cuts.append(extrude(FACE.offset(-BACKER_N[0] + 0.2) * Pos((gx0 + gx1) / 2, (gs0 + gs1) / 2) *
                         RectangleRounded(gx1 - gx0, gs1 - gs0, gr), amount=3.0, dir=tuple(N_DIR)))
@@ -472,3 +470,58 @@ def build_usbc_coupon():
     p = box(x0 - c["L"] / 2, x0 + c["L"] / 2, -sg - c["W"] / 2, -sg + c["W"] / 2, 0, c["T"])
     _, _, w, h, r = USBC_WIN
     return p - extrude(Plane.XY.offset(-1) * Pos(x0, -sg) * RectangleRounded(w, h, r), amount=c["T"] + 2)
+
+
+# =================================================================== P7 Dupont comb (decision 6), unit frame
+def comb_layout():
+    """P7's derived numbers in the unit frame: the body's box (x0–x1, y0–y1, wire face zw, mating face zm), the
+    end of the step over pins 25 and 26, and the header places it opens (pockets) or clears (blind holes)."""
+    hp = COMB_POCKET / 2
+    places = list(range(1, 2 * COMB_COLS + 1))
+    L = dict(x0=header_pin_xy(2 * COMB_COLS)[0] - hp - COMB_WALL, x1=HEADER_END_X + COMB_END_GAP,
+             y0=HEADER_PIN1[1] - hp - COMB_WALL, y1=HEADER_PIN1[1] + HEADER_PITCH + hp + COMB_WALL,
+             zw=HEADER_BASE_Z - COMB_L, zm=HEADER_BASE_Z,
+             x_step=header_pin_xy(2 * COMB_COLS + 1)[0] + COMB_PIN_HOLE / 2,
+             pockets=[k for k in places if k in GH_PINS], holes=[k for k in places if k not in GH_PINS])
+    assert sorted(GH_PINS) == L["pockets"], "P7: a GH pin lies outside the comb's columns"
+    assert abs(L["x0"] - COMB_X0) < 1e-9, "P7: params' COMB_X0 (the GH lead's pass waypoint) differs from the comb's x0"
+    assert COMB_L <= DUPONT_Z[1] - DUPONT_Z[0] - 1.0, "P7 must leave 1.0 of each housing proud of its wire face"
+    assert COMB_PIN_HOLE_DEPTH >= HEADER_BASE_Z - HEADER_PIN_Z0 + 0.5, "P7's pin holes must clear the pins by 0.5"
+    assert (L["x0"] + COMB_WALL) - L["x_step"] >= 0.6, "P7's end wall over pins 25 and 26 is under 0.6"
+    return L
+
+
+def build_comb():
+    """P7: a 2 × 12 block on header pins 1–24. Nine through pockets take the lead's housings (GH_PINS); the 15
+    other places are blind holes for their pins; a step clears pins 25 and 26. Beyond the pin-1 end face, a horn
+    (+y) hooks down the header plastic's end face and a cheek (−y) closes pin 1's pocket, both trimmed round the
+    corner standoff. The pin-1 corner is chamfered."""
+    L = comb_layout()
+    hp, t, zw, zm = COMB_POCKET / 2, COMB_EXT_T, L["zw"], L["zm"]
+    x0, x1, y0, y1 = L["x0"], L["x1"], L["y0"], L["y1"]
+    c = box(x0, x1, y0, y1, zw, zm) \
+        + box(x1 - 0.01, x1 + t, y0, COMB_CHEEK_Y, zw, zm) \
+        + box(x1 - 0.01, x1 + t, COMB_HORN_Y, y1, zw, zm + COMB_HORN_REACH)
+    sx, sy = min(STANDOFF_XY, key=lambda q: math.dist(q, HEADER_PIN1))   # the corner standoff by pin 1
+    cuts = [zcyl(sx, sy, zw - 1, zm + COMB_HORN_REACH + 1, STANDOFF_D + 2 * COMB_STANDOFF_CLEAR)]
+    a = COMB_POCKET + 2 * COMB_ENTRY_CHAMFER
+    for k in L["pockets"]:
+        x, y = header_pin_xy(k)
+        cuts.append(box(x - hp, x + hp, y - hp, y + hp, zw - 1, zm + 1))
+        lead = extrude(Plane.XY.offset(zw - 0.01) * Pos(x, y) * Rectangle(a + 0.02, a + 0.02),
+                       amount=COMB_ENTRY_CHAMFER + 0.01, taper=45)
+        if k == 1:          # below COMB_CHEEK_Y pin 1's +x side is the cheek's 0.64 lip: no lead-in there
+            lead = lead - box(x + hp, x + a, y - a, COMB_CHEEK_Y, zw - 1, zw + 1)
+        cuts.append(lead)
+    x, y = header_pin_xy(1)
+    cuts.append(box(x, x1 + t + 1, COMB_CHEEK_Y, y + hp, zw - 1, zm + 1))   # pin 1's pocket opens on +x above the lip
+    h = COMB_PIN_HOLE / 2
+    for k in L["holes"]:
+        x, y = header_pin_xy(k)
+        cuts.append(box(x - h, x + h, y - h, y + h, zm - COMB_PIN_HOLE_DEPTH, zm + 1))
+    cuts.append(box(x0 - 1, L["x_step"], y0 - 1, y1 + 1, zm - COMB_PIN_HOLE_DEPTH, zm + 1))   # step over pins 25, 26
+    cx, cy, ch = x1 + t, y0, COMB_P1_CHAMFER
+    cuts.append(extrude(Plane.XY.offset(zw - 1) * Polygon((cx - ch - 0.5, cy - 0.5), (cx + 0.5, cy - 0.5),
+                                                          (cx + 0.5, cy + ch + 0.5), align=None),
+                        amount=COMB_L + COMB_HORN_REACH + 2))
+    return cut_all(c, cuts)

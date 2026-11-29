@@ -19,9 +19,10 @@ COLOURS = {
     "usbc_adapter": "#202020", "usba_socket": "#9aa0a6", "usba_lead": "#202020", "screws_usba": "#8d9093",
     "key_switch": "#5d4037", "key_stem": "#8d6e63", "keycap": "#1b1b1b", "key_socket": "#e0e0e0",
     "screws_key": "#8d9093", "bars": "#78838c", "feet": "#d9d4c7", "inserts": "#c8a23a",
-    "screws_rear": "#8d9093", "screws_pi": "#8d9093",
+    "screws_rear": "#8d9093", "screws_pi": "#8d9093", "dupont_comb": "#3a3d40",
+    "adapter_pcb": "#1f5fa8", "adapter_parts": "#e8e4da", "ffc": "#e9e6de",
 }
-PRINTED = ["shell", "rear_plate", "backer", "key_carrier", "key_shoes"]
+PRINTED = ["shell", "rear_plate", "backer", "key_carrier", "key_shoes", "dupont_comb"]
 
 
 def write_stl(tm, path):
@@ -73,12 +74,12 @@ const GROUPS = [
  {parts:["key_carrier","key_socket","key_shoes","screws_key"], ex:{n:200,x:-40}},
  {parts:["panel_face","panel_glass","panel_tail"], ex:{n:140}},
  {parts:["foam"], ex:{n:110}},
- {parts:["backer","hat_pcb","hat_header","hat_parts"], ex:{n:70}},
+ {parts:["backer","hat_pcb","hat_header","hat_parts","adapter_pcb","adapter_parts"], ex:{n:70}},
  {parts:["rear_plate","usbc_adapter","usba_socket","usba_lead","screws_usba"], ex:{z:-120}},
- {parts:["pi_pcb","pi_metal","pi_black","pi_pins","heatsink","dupont","j2_pins","j2_housing","screws_pi"], ex:{z:-60}},
+ {parts:["pi_pcb","pi_metal","pi_black","pi_pins","heatsink","dupont","dupont_comb","j2_pins","j2_housing","screws_pi"], ex:{z:-60}},
  {parts:["screws_rear"], ex:{z:-165}},
 ];
-const LEADS = ["gh_lead","j2_leads"];
+const LEADS = ["gh_lead","j2_leads","ffc"];
 fetch("../viewer/parts.json").then(r=>r.json()).then(D=>{
  const M = D.meta, NO = new THREE.Vector3().fromArray(M.n_out);
  const W = innerWidth, H = innerHeight;

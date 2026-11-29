@@ -4,7 +4,8 @@
  "sources": [
   "wedge-spec.md",
   "wedge-fixes.md (overrides)",
-  "wedge-spec-check.md"
+  "wedge-spec-check.md",
+  "wedge-spec.md Appendix F, corrected after stop (b) (AF)"
  ],
  "parts": {
   "shell": {
@@ -3140,8 +3141,8 @@
     26.3
    ],
    "fits_175": true,
-   "volume_cm3": 43.9,
-   "petg_g": 55.8,
+   "volume_cm3": 44.1,
+   "petg_g": 56.0,
    "watertight": {
     "watertight": true,
     "winding_consistent": true,
@@ -3156,7 +3157,7 @@
      82.8,
      0.4
     ],
-    "samples": 853,
+    "samples": 846,
     "frame": "unit (assembly position)"
    },
    "overhangs": [
@@ -3464,11 +3465,11 @@
    "min_wall": {
     "mm": 1.0,
     "at": [
-     -19.9,
-     30.2,
-     51.0
+     -36.4,
+     67.7,
+     37.3
     ],
-    "samples": 110,
+    "samples": 107,
     "frame": "unit (assembly position)"
    },
    "overhangs": []
@@ -3760,11 +3761,40 @@
     "frame": "bed"
    },
    "overhangs": []
+  },
+  "dupont_comb": {
+   "stl": "stl/p7-dupont-comb.stl",
+   "bed_mm": [
+    33.71,
+    9.24,
+    13.5
+   ],
+   "fits_175": true,
+   "volume_cm3": 2.7,
+   "petg_g": 3.4,
+   "watertight": {
+    "watertight": true,
+    "winding_consistent": true,
+    "manifold_ok": true,
+    "solids": 1,
+    "ok": true
+   },
+   "min_wall": {
+    "mm": 0.64,
+    "at": [
+     49.9,
+     73.6,
+     14.3
+    ],
+    "samples": 235,
+    "frame": "unit (assembly position)"
+   },
+   "overhangs": []
   }
  },
  "interference": {
   "threshold_mm3": 0.05,
-  "pairs_checked": 741,
+  "pairs_checked": 903,
   "listed": [
    {
     "a": "panel_glass",
@@ -3789,10 +3819,10 @@
    },
    {
     "a": "panel_tail",
-    "b": "hat_parts",
-    "mm3": 13.875,
+    "b": "adapter_parts",
+    "mm3": 13.876,
     "intended": true,
-    "why": "panel tail inserted 3.7 into the FPC socket (\u00a73.2)"
+    "why": "panel tail inserted 3.7 into the adapter board's lower socket (AF)"
    },
    {
     "a": "j2_pins",
@@ -3807,6 +3837,20 @@
     "mm3": 4.853,
     "intended": true,
     "why": "post preload, 0.1 into the backer (S6)"
+   },
+   {
+    "a": "adapter_parts",
+    "b": "ffc",
+    "mm3": 4.626,
+    "intended": true,
+    "why": "FFC inserted 3.7 into the adapter board's upper socket (AF)"
+   },
+   {
+    "a": "hat_parts",
+    "b": "ffc",
+    "mm3": 4.625,
+    "intended": true,
+    "why": "FFC inserted 3.7 into the driver board's FPC socket (AF)"
    },
    {
     "a": "key_carrier",
@@ -3937,7 +3981,6 @@
    "cap_front_edge_behind_face": 11.14,
    "cap_lowest_y": 25.26
   },
-  "hat_header_to_pi_underside_allowance": 5.23,
   "saddle_to_j2_housing": 1.03,
   "key_wire_clamp": {
    "tab_A": {
@@ -3962,7 +4005,8 @@
     "proxy_overlap_with_nose": 0.21,
     "proxy_above_tab": 0.01
    }
-  }
+  },
+  "hat_to_pi": 11.8
  },
  "design_checks": {
   "webs_between_through_openings": {
@@ -4538,6 +4582,664 @@
    "bottom_margin_to_window": 0.2,
    "top_margin_to_window": 0.0,
    "ok": true
+  },
+  "dupont_comb": {
+   "through_pockets_at_pins": [
+    1,
+    6,
+    11,
+    12,
+    18,
+    19,
+    22,
+    23,
+    24
+   ],
+   "every_place_open_at_the_mating_face": true,
+   "on_header_plastic": {
+    "overlap_mm3": 0.0,
+    "gap_mm": 0.0
+   },
+   "to_P2_mm": 0.498,
+   "to_pcb_mm": 1.0,
+   "to_pins_mm": 0.23,
+   "to_housings_mm": 0.08,
+   "to_gh_lead_mm": 0.771,
+   "to_heatsink_mm": 3.88,
+   "thin_under_0.6": [],
+   "placements": [
+    {
+     "columns_toward_pin_40": -2,
+     "turned": false,
+     "bench_short_mm": 0.0,
+     "mount_overlap_with_P2_mm3": 137.28,
+     "result": "seats, blocked at mounting",
+     "lands": {
+      "VCC": null,
+      "GND": 2,
+      "RST": 7,
+      "PWR": 8,
+      "BUSY": 14,
+      "DIN": 15,
+      "DC": 18,
+      "CLK": 19,
+      "CS": 20
+     },
+     "hazards": [
+      "GND on 5V"
+     ],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": -1,
+     "turned": false,
+     "bench_short_mm": 0.0,
+     "mount_overlap_with_P2_mm3": 61.74,
+     "result": "seats, blocked at mounting",
+     "lands": {
+      "VCC": null,
+      "GND": 4,
+      "RST": 9,
+      "PWR": 10,
+      "BUSY": 16,
+      "DIN": 17,
+      "DC": 20,
+      "CLK": 21,
+      "CS": 22
+     },
+     "hazards": [
+      "GND on 5V"
+     ],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 0,
+     "turned": false,
+     "bench_short_mm": 0.0,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "seated",
+     "lands": {
+      "VCC": 1,
+      "GND": 6,
+      "RST": 11,
+      "PWR": 12,
+      "BUSY": 18,
+      "DIN": 19,
+      "DC": 22,
+      "CLK": 23,
+      "CS": 24
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 1,
+     "turned": false,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 3,
+      "GND": 8,
+      "RST": 13,
+      "PWR": 14,
+      "BUSY": 20,
+      "DIN": 21,
+      "DC": 24,
+      "CLK": 25,
+      "CS": 26
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 2,
+     "turned": false,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 5,
+      "GND": 10,
+      "RST": 15,
+      "PWR": 16,
+      "BUSY": 22,
+      "DIN": 23,
+      "DC": 26,
+      "CLK": 27,
+      "CS": 28
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 3,
+     "turned": false,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 7,
+      "GND": 12,
+      "RST": 17,
+      "PWR": 18,
+      "BUSY": 24,
+      "DIN": 25,
+      "DC": 28,
+      "CLK": 29,
+      "CS": 30
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 4,
+     "turned": false,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 9,
+      "GND": 14,
+      "RST": 19,
+      "PWR": 20,
+      "BUSY": 26,
+      "DIN": 27,
+      "DC": 30,
+      "CLK": 31,
+      "CS": 32
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 5,
+     "turned": false,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 11,
+      "GND": 16,
+      "RST": 21,
+      "PWR": 22,
+      "BUSY": 28,
+      "DIN": 29,
+      "DC": 32,
+      "CLK": 33,
+      "CS": 34
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 6,
+     "turned": false,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 13,
+      "GND": 18,
+      "RST": 23,
+      "PWR": 24,
+      "BUSY": 30,
+      "DIN": 31,
+      "DC": 34,
+      "CLK": 35,
+      "CS": 36
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 7,
+     "turned": false,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 15,
+      "GND": 20,
+      "RST": 25,
+      "PWR": 26,
+      "BUSY": 32,
+      "DIN": 33,
+      "DC": 36,
+      "CLK": 37,
+      "CS": 38
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 8,
+     "turned": false,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 19.8,
+     "result": "stops short on the bench and is blocked at mounting",
+     "lands": {
+      "VCC": 17,
+      "GND": 22,
+      "RST": 27,
+      "PWR": 28,
+      "BUSY": 34,
+      "DIN": 35,
+      "DC": 38,
+      "CLK": 39,
+      "CS": 40
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 9,
+     "turned": false,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 74.1,
+     "result": "stops short on the bench and is blocked at mounting",
+     "lands": {
+      "VCC": 19,
+      "GND": 24,
+      "RST": 29,
+      "PWR": 30,
+      "BUSY": 36,
+      "DIN": 37,
+      "DC": 40,
+      "CLK": null,
+      "CS": null
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 10,
+     "turned": false,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 68.02,
+     "result": "stops short on the bench and is blocked at mounting",
+     "lands": {
+      "VCC": 21,
+      "GND": 26,
+      "RST": 31,
+      "PWR": 32,
+      "BUSY": 38,
+      "DIN": 39,
+      "DC": null,
+      "CLK": null,
+      "CS": null
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": -2,
+     "turned": true,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 68.02,
+     "result": "stops short on the bench and is blocked at mounting",
+     "lands": {
+      "VCC": 20,
+      "GND": 15,
+      "RST": 10,
+      "PWR": 9,
+      "BUSY": 3,
+      "DIN": 2,
+      "DC": null,
+      "CLK": null,
+      "CS": null
+     },
+     "hazards": [
+      "DIN on 5V"
+     ],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": -1,
+     "turned": true,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 74.1,
+     "result": "stops short on the bench and is blocked at mounting",
+     "lands": {
+      "VCC": 22,
+      "GND": 17,
+      "RST": 12,
+      "PWR": 11,
+      "BUSY": 5,
+      "DIN": 4,
+      "DC": 1,
+      "CLK": null,
+      "CS": null
+     },
+     "hazards": [
+      "DIN on 5V",
+      "GND on 3V3"
+     ],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 0,
+     "turned": true,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 19.8,
+     "result": "stops short on the bench and is blocked at mounting",
+     "lands": {
+      "VCC": 24,
+      "GND": 19,
+      "RST": 14,
+      "PWR": 13,
+      "BUSY": 7,
+      "DIN": 6,
+      "DC": 3,
+      "CLK": 2,
+      "CS": 1
+     },
+     "hazards": [
+      "CLK on 5V"
+     ],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 1,
+     "turned": true,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 26,
+      "GND": 21,
+      "RST": 16,
+      "PWR": 15,
+      "BUSY": 9,
+      "DIN": 8,
+      "DC": 5,
+      "CLK": 4,
+      "CS": 3
+     },
+     "hazards": [
+      "CLK on 5V"
+     ],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 2,
+     "turned": true,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 28,
+      "GND": 23,
+      "RST": 18,
+      "PWR": 17,
+      "BUSY": 11,
+      "DIN": 10,
+      "DC": 7,
+      "CLK": 6,
+      "CS": 5
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 3,
+     "turned": true,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 30,
+      "GND": 25,
+      "RST": 20,
+      "PWR": 19,
+      "BUSY": 13,
+      "DIN": 12,
+      "DC": 9,
+      "CLK": 8,
+      "CS": 7
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 4,
+     "turned": true,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 32,
+      "GND": 27,
+      "RST": 22,
+      "PWR": 21,
+      "BUSY": 15,
+      "DIN": 14,
+      "DC": 11,
+      "CLK": 10,
+      "CS": 9
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 5,
+     "turned": true,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 34,
+      "GND": 29,
+      "RST": 24,
+      "PWR": 23,
+      "BUSY": 17,
+      "DIN": 16,
+      "DC": 13,
+      "CLK": 12,
+      "CS": 11
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 6,
+     "turned": true,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 36,
+      "GND": 31,
+      "RST": 26,
+      "PWR": 25,
+      "BUSY": 19,
+      "DIN": 18,
+      "DC": 15,
+      "CLK": 14,
+      "CS": 13
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 7,
+     "turned": true,
+     "bench_short_mm": 1.5,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "stops short on the bench",
+     "lands": {
+      "VCC": 38,
+      "GND": 33,
+      "RST": 28,
+      "PWR": 27,
+      "BUSY": 21,
+      "DIN": 20,
+      "DC": 17,
+      "CLK": 16,
+      "CS": 15
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 8,
+     "turned": true,
+     "bench_short_mm": 0.0,
+     "mount_overlap_with_P2_mm3": 0.0,
+     "result": "seats and mounts",
+     "lands": {
+      "VCC": 40,
+      "GND": 35,
+      "RST": 30,
+      "PWR": 29,
+      "BUSY": 23,
+      "DIN": 22,
+      "DC": 19,
+      "CLK": 18,
+      "CS": 17
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 9,
+     "turned": true,
+     "bench_short_mm": 0.0,
+     "mount_overlap_with_P2_mm3": 61.74,
+     "result": "seats, blocked at mounting",
+     "lands": {
+      "VCC": null,
+      "GND": 37,
+      "RST": 32,
+      "PWR": 31,
+      "BUSY": 25,
+      "DIN": 24,
+      "DC": 21,
+      "CLK": 20,
+      "CS": 19
+     },
+     "hazards": [],
+     "ok": true
+    },
+    {
+     "columns_toward_pin_40": 10,
+     "turned": true,
+     "bench_short_mm": 0.0,
+     "mount_overlap_with_P2_mm3": 137.28,
+     "result": "seats, blocked at mounting",
+     "lands": {
+      "VCC": null,
+      "GND": 39,
+      "RST": 34,
+      "PWR": 33,
+      "BUSY": 27,
+      "DIN": 26,
+      "DC": 23,
+      "CLK": 22,
+      "CS": 21
+     },
+     "hazards": [],
+     "ok": true
+    }
+   ],
+   "ok": true
+  },
+  "fallback_f": {
+   "hat": {
+    "x": [
+     -58.5,
+     -28.3
+    ],
+    "s": [
+     22.18,
+     87.18
+    ],
+    "fpc_edge_x": -28.3,
+    "fpc_edge_x_max": -19.0,
+    "clear_mm": {
+     "shell": 7.41,
+     "rear_plate": 3.66,
+     "bars": 4.22,
+     "pi_with_underside_allowance": 11.8,
+     "usba": 10.85,
+     "adapter": 10.29
+    },
+    "ok": true
+   },
+   "adapter": {
+    "x": [
+     -18.05,
+     15.95
+    ],
+    "s": [
+     22.0,
+     44.0
+    ],
+    "clear_mm": {
+     "shell": 5.04,
+     "rear_plate": 20.0,
+     "bars": 4.91,
+     "pi_with_underside_allowance": 16.38,
+     "usba": 20.0
+    },
+    "ok": true
+   },
+   "ffc": {
+    "length_mm": 50.0,
+    "route_mm": 48.0,
+    "slack": 2.0,
+    "crease_clear": 5.93,
+    "crease_from_adapter_end_mm": 16.48,
+    "crease_from_board_end_mm": 31.52,
+    "clear_mm": {
+     "shell": 20.0,
+     "rear_plate": 19.61,
+     "bars": 20.0,
+     "pi_with_underside_allowance": 13.2,
+     "usba": 20.0
+    },
+    "ok": true
+   },
+   "gh_lead": {
+    "lead_mm": 180.0,
+    "route_mm": {
+     "1": 164.02,
+     "6": 155.83,
+     "11": 150.22,
+     "12": 147.11,
+     "18": 139.07,
+     "19": 138.62,
+     "22": 133.18,
+     "23": 132.98,
+     "24": 129.95
+    },
+    "max_route_mm": 164.02,
+    "min_slack": 15.98,
+    "reach_len_mm": 174.02,
+    "service_len_mm": 199.02,
+    "service_ok": false,
+    "clear_mm": {
+     "shell": 15.75,
+     "rear_plate": 0.79,
+     "bars": 20.0,
+     "pi_except_housings": 1.7,
+     "usba": 11.75,
+     "hat_header": 1.86,
+     "adapter": 20.0,
+     "dupont_comb": 0.77
+    },
+    "ok": true
+   },
+   "tail": {
+    "route_mm": 24.0,
+    "rise_into_adapter_mm": 1.23,
+    "ok": true
+   },
+   "ok": true
+  },
+  "interference": {
+   "unintended": [],
+   "ok": true
   }
  },
  "vent_areas_mm2": {
@@ -4660,9 +5362,9 @@
    "panel_face",
    "panel_glass",
    "panel_tail",
-   "hat_pcb",
-   "hat_header",
-   "hat_parts",
+   "adapter_pcb",
+   "adapter_parts",
+   "ffc",
    "pi_pcb",
    "pi_metal",
    "pi_black",
@@ -4674,6 +5376,9 @@
    "backer",
    "panel_face",
    "panel_glass",
+   "hat_pcb",
+   "hat_parts",
+   "gh_lead",
    "usba_socket",
    "usba_lead",
    "bars"
@@ -4682,6 +5387,7 @@
    "shell",
    "rear_plate",
    "backer",
+   "dupont_comb",
    "panel_face",
    "panel_glass",
    "pi_pcb",
@@ -4712,6 +5418,9 @@
    "panel_face",
    "panel_glass",
    "hat_pcb",
+   "hat_header",
+   "hat_parts",
+   "adapter_pcb",
    "pi_pcb",
    "pi_metal",
    "pi_black",
@@ -4721,11 +5430,27 @@
    "key_switch",
    "key_stem",
    "keycap"
+  ],
+  "section-y74.6-comb": [
+   "shell",
+   "rear_plate",
+   "backer",
+   "dupont_comb",
+   "panel_face",
+   "panel_glass",
+   "hat_pcb",
+   "hat_header",
+   "pi_pcb",
+   "pi_black",
+   "dupont",
+   "gh_lead",
+   "screws_pi"
   ]
  },
  "notes": [
-  "Overhang locations are in bed coordinates (print orientation); min-wall locations are in the unit frame for P1\u2013P4 and in bed coordinates for P5, P5b, P5c and P6.",
+  "Overhang locations are in bed coordinates (print orientation); min-wall locations are in the unit frame for P1\u2013P4 and P7 and in bed coordinates for P5, P5b, P5c and P6.",
   "P5 is delivered as four STLs that share one bed frame (frame, Choc coupon, USB-C coupon, top-land vent coupon), so each STL is a single solid; load them together to print the spec's one plate, or print P5b or P5d on its own.",
-  "PROVISIONAL, set from the parts you buy: the USB-C saddle and adapter allowance (S3), the USB-A cutout and ear holes, the heatsink, the HAT parts and header position, the Pi port blocks."
+  "PROVISIONAL, set from the parts you buy: the USB-C saddle and adapter allowance (S3), the USB-A cutout and ear holes, the heatsink, the HAT parts and header position, the adapter board's size and the FFC's length (they place the driver board, AF), the GH lead's length, the Pi port blocks, and P7's pockets (set from the lead's housings).",
+  "P7's walls between a pocket and a pin hole, its pin-1 lip and its -x end wall above z 12 are 0.64 mm, and its horn is 0.62 mm at the trimmed edge: under the 2.0 mm wall rule and over the 0.6 mm feature floor, an accepted exception, because nothing thicker fits at the header's 2.54 mm pitch."
  ]
 }

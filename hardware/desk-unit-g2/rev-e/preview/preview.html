@@ -14,8 +14,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 (function(){
-const COL = {"shell": "#272420", "mark": "#141210", "mark_period": "#e27b5b", "rear_plate": "#e27b5b", "backer": "#2b2d2f", "key_carrier": "#3a3d40", "key_shoes": "#3a3d40", "panel_face": "#3c3c3a", "panel_glass": "#8a9498", "panel_tail": "#c98a2b", "foam": "#5a5a5a", "hat_pcb": "#1f5fa8", "hat_header": "#111111", "hat_parts": "#e8e4da", "pi_pcb": "#2e7d32", "pi_metal": "#b9bcc0", "pi_black": "#1a1a1a", "pi_pins": "#d4af37", "heatsink": "#6d7378", "dupont": "#111111", "gh_lead": "#c62828", "j2_pins": "#d4af37", "j2_housing": "#111111", "j2_leads": "#f9a825", "usbc_adapter": "#202020", "usba_socket": "#9aa0a6", "usba_lead": "#202020", "screws_usba": "#8d9093", "key_switch": "#5d4037", "key_stem": "#8d6e63", "keycap": "#1b1b1b", "key_socket": "#e0e0e0", "screws_key": "#8d9093", "bars": "#78838c", "feet": "#d9d4c7", "inserts": "#c8a23a", "screws_rear": "#8d9093", "screws_pi": "#8d9093"};
-const PRINTED = ["shell", "rear_plate", "backer", "key_carrier", "key_shoes"];
+const COL = {"shell": "#272420", "mark": "#141210", "mark_period": "#e27b5b", "rear_plate": "#e27b5b", "backer": "#2b2d2f", "key_carrier": "#3a3d40", "key_shoes": "#3a3d40", "panel_face": "#3c3c3a", "panel_glass": "#8a9498", "panel_tail": "#c98a2b", "foam": "#5a5a5a", "hat_pcb": "#1f5fa8", "hat_header": "#111111", "hat_parts": "#e8e4da", "pi_pcb": "#2e7d32", "pi_metal": "#b9bcc0", "pi_black": "#1a1a1a", "pi_pins": "#d4af37", "heatsink": "#6d7378", "dupont": "#111111", "gh_lead": "#c62828", "j2_pins": "#d4af37", "j2_housing": "#111111", "j2_leads": "#f9a825", "usbc_adapter": "#202020", "usba_socket": "#9aa0a6", "usba_lead": "#202020", "screws_usba": "#8d9093", "key_switch": "#5d4037", "key_stem": "#8d6e63", "keycap": "#1b1b1b", "key_socket": "#e0e0e0", "screws_key": "#8d9093", "bars": "#78838c", "feet": "#d9d4c7", "inserts": "#c8a23a", "screws_rear": "#8d9093", "screws_pi": "#8d9093", "dupont_comb": "#3a3d40", "adapter_pcb": "#1f5fa8", "adapter_parts": "#e8e4da", "ffc": "#e9e6de"};
+const PRINTED = ["shell", "rear_plate", "backer", "key_carrier", "key_shoes", "dupont_comb"];
 const GROUPS = [
  {parts:["shell","mark","mark_period","inserts"], ex:{n:200}},
  {parts:["bars"], ex:{n:200,y:35}},
@@ -24,12 +24,12 @@ const GROUPS = [
  {parts:["key_carrier","key_socket","key_shoes","screws_key"], ex:{n:200,x:-40}},
  {parts:["panel_face","panel_glass","panel_tail"], ex:{n:140}},
  {parts:["foam"], ex:{n:110}},
- {parts:["backer","hat_pcb","hat_header","hat_parts"], ex:{n:70}},
+ {parts:["backer","hat_pcb","hat_header","hat_parts","adapter_pcb","adapter_parts"], ex:{n:70}},
  {parts:["rear_plate","usbc_adapter","usba_socket","usba_lead","screws_usba"], ex:{z:-120}},
- {parts:["pi_pcb","pi_metal","pi_black","pi_pins","heatsink","dupont","j2_pins","j2_housing","screws_pi"], ex:{z:-60}},
+ {parts:["pi_pcb","pi_metal","pi_black","pi_pins","heatsink","dupont","dupont_comb","j2_pins","j2_housing","screws_pi"], ex:{z:-60}},
  {parts:["screws_rear"], ex:{z:-165}},
 ];
-const LEADS = ["gh_lead","j2_leads"];
+const LEADS = ["gh_lead","j2_leads","ffc"];
 fetch("../viewer/parts.json").then(r=>r.json()).then(D=>{
  const M = D.meta, NO = new THREE.Vector3().fromArray(M.n_out);
  const W = innerWidth, H = innerHeight;

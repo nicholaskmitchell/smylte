@@ -46,6 +46,7 @@ PRINTED_PARTS = [
     ("fit_gauge_usbc", "p5c-usbc-coupon", printed.build_usbc_coupon, None),
     ("fit_gauge_vent", "p5d-vent-coupon", printed.build_vent_coupon, None),
     ("key_shoe", "p6-key-shoe", printed.build_shoe, None),
+    ("dupont_comb", "p7-dupont-comb", printed.build_comb, IDENT),      # wire face (z 7.0) on the bed
 ]
 GAUGE_GROUP = ("fit_gauge", "fit_gauge_choc", "fit_gauge_usbc", "fit_gauge_vent")   # one bed frame, centred on the frame
 
@@ -79,7 +80,8 @@ def main(shots=True):
     for d in OUT.values():
         os.makedirs(d, exist_ok=True)
     report = {"rev": "E", "form": "short wedge (form A) with both grafts",
-              "sources": ["wedge-spec.md", "wedge-fixes.md (overrides)", "wedge-spec-check.md"], "parts": {}}
+              "sources": ["wedge-spec.md", "wedge-fixes.md (overrides)", "wedge-spec-check.md",
+                          "wedge-spec.md Appendix F, corrected after stop (b) (AF)"], "parts": {}}
 
     # ------------------------------------------------------------ build and tessellate the printed parts
     shapes, fine, coarse, bedM = {}, {}, {}, {}
@@ -139,7 +141,7 @@ def main(shots=True):
     asm_mesh = {}       # viewer meshes (per face)
     asm_solid = {}      # manifolds for interference
     asm_tm = {}         # welded trimesh for measuring and sections
-    for key in ("shell", "rear_plate", "backer", "key_carrier"):
+    for key in ("shell", "rear_plate", "backer", "key_carrier", "dupont_comb"):
         asm_mesh[key] = coarse[key]
         tmw = fine[key].merged()
         asm_tm[key] = tmw
@@ -202,9 +204,9 @@ def main(shots=True):
                  "max": [round(float(v), 2) for v in np.max([t.bounds[1] for t in asm_tm.values()], 0)]},
         "frame": "mm; +y up (0 at the desk); +z toward the viewer (0 at the rear outer face); +x right seen from the front",
         "info": {k: {"bed": report["parts"][k]["bed_mm"], "cm3": report["parts"][k]["volume_cm3"]} for k in report["parts"]},
-        "printed": ["shell", "rear_plate", "backer", "key_carrier", "key_shoes"],
+        "printed": ["shell", "rear_plate", "backer", "key_carrier", "key_shoes", "dupont_comb"],
     }
-    order = ["shell", "mark", "mark_period", "rear_plate", "backer", "key_carrier", "key_shoes"] + list(P)
+    order = ["shell", "mark", "mark_period", "rear_plate", "backer", "key_carrier", "key_shoes", "dupont_comb"] + list(P)
     size = outputs.write_parts_json({k: asm_mesh[k] for k in order}, meta, os.path.join(OUT["viewer"], "parts.json"))
     log(f"viewer/parts.json {size / 1e6:.2f} MB, {len(order)} parts")
 
@@ -231,10 +233,14 @@ def main(shots=True):
         "rear_screws": checks.screw_check(P["screws_rear"], asm_tm["shell"]),
         "psu_plug_envelope": checks.envelope_check(env, asm_solid["rear_plate"]),
         "foam_pads": checks.foam_check(P["foam"]),
+        "dupont_comb": checks.comb_check(asm_solid["dupont_comb"], asm_solid["rear_plate"], P),
+        "fallback_f": checks.fallback_f(asm_solid, proxies.ROUTES),
+        "interference": {"unintended": [r for r in rows if not r["intended"]], "ok": all(r["intended"] for r in rows)},
     }
     dc["webs_between_through_openings"]["ok"] = all(w["ok"] for w in dc["webs_between_through_openings"]["walls"])
     dc["skins_under_recesses"]["ok"] = all(r["ok"] for r in dc["skins_under_recesses"]["recesses"])
     report["design_checks"] = dc
+    report["key_numbers"]["hat_to_pi"] = dc["fallback_f"]["hat"]["clear_mm"]["pi_with_underside_allowance"]
     report["vent_areas_mm2"] = checks.vent_areas(walls)
     report["fasteners"] = fasteners()
     skins = [r for r in dc["skins_under_recesses"]["recesses"] if r["part"] == "rear_plate" and "skin_min_mm" in r]
@@ -246,7 +252,7 @@ def main(shots=True):
     report["meta"] = {k: meta[k] for k in ("W", "D", "H", "key", "bezel")}
     # ------------------------------------------------------------ sections
     secs = [(("x", 0.0), "section-x0"), (("x", -40.0), "section-x-40"), (("x", 60.0), "section-x60-pi"),
-            (("x", 84.0), "section-x84-key"), (("y", 36.0), "section-y36")]
+            (("x", 84.0), "section-x84-key"), (("y", 36.0), "section-y36"), (("y", 74.6), "section-y74.6-comb")]
     report["sections"] = {}
     for pl, name in secs:
         title = (f"Section x = {pl[1]:g} (z to the right, front on the right; y up)" if pl[0] == "x"
@@ -257,12 +263,17 @@ def main(shots=True):
     design_failures = [k for k, v in dc.items() if not v["ok"]]
     report["notes"] = [
         "Overhang locations are in bed coordinates (print orientation); min-wall locations are in the unit frame "
-        "for P1–P4 and in bed coordinates for P5, P5b, P5c and P6.",
+        "for P1–P4 and P7 and in bed coordinates for P5, P5b, P5c and P6.",
         "P5 is delivered as four STLs that share one bed frame (frame, Choc coupon, USB-C coupon, top-land vent "
         "coupon), so each STL is a single solid; load them together to print the spec's one plate, or print P5b or "
         "P5d on its own.",
         "PROVISIONAL, set from the parts you buy: the USB-C saddle and adapter allowance (S3), the USB-A cutout and "
-        "ear holes, the heatsink, the HAT parts and header position, the Pi port blocks.",
+        "ear holes, the heatsink, the HAT parts and header position, the adapter board's size and the FFC's length (they "
+        "place the driver board, AF), the GH lead's length, the Pi port blocks, and P7's pockets (set from the lead's "
+        "housings).",
+        "P7's walls between a pocket and a pin hole, its pin-1 lip and its -x end wall above z 12 are 0.64 mm, and its "
+        "horn is 0.62 mm at the trimmed edge: under the 2.0 mm wall rule and over the 0.6 mm feature floor, an "
+        "accepted exception, because nothing thicker fits at the header's 2.54 mm pitch.",
     ]
     with open(os.path.join(REV_E, "report.json"), "w") as f:
         json.dump(report, f, indent=1)
@@ -303,7 +314,7 @@ def summary(r):
             f"{(str(mw['mm']) + ' at ' + str(mw['at'])) if mw else '-'}"
             + (f"; {mw['mm_excluding']} at {mw['at_excluding']} excluding {mw['excluding']}" if mw and 'mm_excluding' in mw else ""))
     tot = sum(p["petg_g"] for k, p in r["parts"].items() if k != "key_shoe") + 3 * r["parts"]["key_shoe"]["petg_g"]
-    log(f"PETG total (P1–P5d, P6 × 4): {tot:.0f} g")
+    log(f"PETG total (P1–P5d, P6 × 4, P7): {tot:.0f} g")
     log("\nOverhangs in print orientation (> 45° from vertical, not bridges under 15 mm):")
     for k, p in r["parts"].items():
         oh = [o for o in p["overhangs"] if not o["bridge"]]
@@ -327,9 +338,23 @@ def summary(r):
     for s in dc.get("skins_under_recesses", {}).get("recesses", []):
         log(f"  skin {s['part']} {s['recess']}: min {s.get('skin_min_mm')} at {s.get('at')} {s.get('skins_mm')} "
             f"({s['rule']}) ok={s['ok']}")
-    for k in ("wordmark_layer1", "rear_closure_pads", "rear_screws", "psu_plug_envelope", "foam_pads"):
+    for k in ("wordmark_layer1", "rear_closure_pads", "rear_screws", "psu_plug_envelope", "foam_pads", "fallback_f",
+              "interference"):
         if k in dc:
             log(f"  {k}: {json.dumps(dc[k])}")
+    if "fallback_f" in dc:
+        gh = dc["fallback_f"]["gh_lead"]
+        log(f"  GH lead: service_ok={gh['service_ok']}")
+        if not gh["service_ok"]:
+            log(f"  GH lead: the shortest wire has {gh['min_slack']:g} mm beyond its route; {GH_SERVICE_SLACK:g} mm is wanted for service")
+    if "dupont_comb" in dc:
+        c = dc["dupont_comb"]
+        log("  dupont_comb: " + json.dumps({k: v for k, v in c.items() if k != "placements"}))
+        for p in c["placements"]:
+            if p["result"] != "stops short on the bench" or p["hazards"] or not p["ok"]:
+                log(f"    {'turned' if p['turned'] else 'straight'} {p['columns_toward_pin_40']:+d} col: {p['result']}, "
+                    f"{p['bench_short_mm']} short, {p['mount_overlap_with_P2_mm3']} mm³ into P2, "
+                    f"hazards {p['hazards'] or '-'}, ok={p['ok']}")
     log(f"\nVent areas (mm²): {json.dumps(r.get('vent_areas_mm2'))}")
 
 

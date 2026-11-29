@@ -8,7 +8,7 @@ import manifold3d as mf
 from scipy.spatial import cKDTree
 
 from params import *  # noqa: F401,F403
-from geom import S_DIR, N_DIR, N_OUT, unit, face_sn, m_from_mesh, m_arrays, m_cyl
+from geom import S_DIR, N_DIR, N_OUT, unit, face_sn, m_from_mesh, m_arrays, m_cyl, m_box, m_tube, union, header_pin_xy
 
 
 # ------------------------------------------------------------------ rays
@@ -134,7 +134,9 @@ INTENDED = {
     frozenset(["key_switch", "key_socket"]): "Choc pins in the hot-swap sleeves, 1.4 deep (F5)",
     frozenset(["screws_pi", "rear_plate"]): "M2.5 thread-forming screws in the Ø2.2 pilots",
     frozenset(["screws_key", "key_carrier"]): "M2 thread-forming screws in the Ø1.7 pilots (F4)",
-    frozenset(["panel_tail", "hat_parts"]): "panel tail inserted 3.7 into the FPC socket (§3.2)",
+    frozenset(["panel_tail", "adapter_parts"]): "panel tail inserted 3.7 into the adapter board's lower socket (AF)",
+    frozenset(["ffc", "adapter_parts"]): "FFC inserted 3.7 into the adapter board's upper socket (AF)",
+    frozenset(["ffc", "hat_parts"]): "FFC inserted 3.7 into the driver board's FPC socket (AF)",
     frozenset(["inserts", "shell"]): "heat-set inserts melted into their Ø4.0 holes",
     frozenset(["screws_rear", "inserts"]): "M3 screws threaded into the inserts",
     frozenset(["j2_leads", "key_shoes"]): "the shoe's nose crushes the 0.6 stripped wire end onto the tab by 0.2 "
@@ -239,9 +241,6 @@ def measure(asm_tm, meta):
                  "cut_s": round(r["s+"] + r["s-"], 2), "cut_n": round(r["n+"] + r["n-"], 2),
                  "cap_front_edge_behind_face": round(float(min(face_sn(v[1], v[2])[1] for v in cap.vertices)), 2),
                  "cap_lowest_y": round(float(cap.bounds[0][1]), 2)}
-    # HAT header to the Pi's underside allowance (z 25.1)
-    hh = asm_tm["hat_header"]
-    km["hat_header_to_pi_underside_allowance"] = round(float(hh.bounds[0][2] - (PI_Z[1] + 2.0)), 2)
     # saddle to J2 housing
     km["saddle_to_j2_housing"] = round(float(asm_tm["j2_housing"].bounds[0][1] - SADDLE_TOP_Y), 2)
     # item 6: the shoe's nose on the stripped wire, along a ray down through the nose at each tab
@@ -583,6 +582,167 @@ def envelope_check(env_m, plate_m):
     gap = float(env_m.min_gap(plate_m, 10.0))
     return {"envelope": dict(PSU_ENV), "overlap_with_P2_mm3": round(v, 4), "clearance_to_P2_mm": round(gap, 2),
             "ok": bool(v < 1e-6 and gap > 0.0)}
+
+
+# ------------------------------------------------------------------ P7, the Dupont comb (decision 6)
+COMB_SIGNALS = {1: "VCC", 6: "GND", 11: "RST", 12: "PWR", 18: "BUSY", 19: "DIN", 22: "DC", 23: "CLK", 24: "CS"}  # §3.4
+SUPPLY_PINS = {1: "3V3", 17: "3V3", 2: "5V", 4: "5V"}
+
+
+def comb_check(comb_m, plate_m, P):
+    """P7 in place on the Pi's header, and every way it could go on wrong. A placement is the comb moved k columns
+    toward pin 40 (k −2 to 10), straight or turned end for end. Its bench lift is how far short of seated it stops
+    on the bare Pi (pins, header plastic, PCB); its mount overlap is with P2 once the Pi goes onto the standoffs
+    with that comb on. Only the seated placement, and the turned one at the header's far end (which must harm
+    nothing), may seat and mount; every other one must stop COMB_STOP_MIN short or be blocked at mounting."""
+    from printed import comb_layout
+    L = comb_layout()
+    obst = union([P["pi_pins"], P["pi_black"], P["pi_pcb"]])
+    cx = HEADER_PIN1[0] - HEADER_PITCH * (COMB_COLS - 1) / 2
+    cy = HEADER_PIN1[1] + HEADER_PITCH / 2
+
+    def placed(k, turned):
+        m = comb_m
+        if turned:
+            m = m.transform(np.array([[-1.0, 0, 0, 2 * cx], [0, -1.0, 0, 2 * cy], [0, 0, 1.0, 0]]))
+        return m.translate([-HEADER_PITCH * k, 0, 0])
+
+    def lift(m):
+        if (m ^ obst).volume() < 1e-3:
+            return 0.0
+        lo, hi = 0.0, 12.0
+        for _ in range(30):
+            mid = (lo + hi) / 2
+            if (m.translate([0, 0, -mid]) ^ obst).volume() < 1e-3:
+                hi = mid
+            else:
+                lo = mid
+        return hi
+
+    def lands(k, turned):
+        """signal → the header pin it lands on (None off the header)"""
+        out = {}
+        for pin, sig in COMB_SIGNALS.items():
+            c, r = (pin - 1) // 2, (pin - 1) % 2
+            if turned:
+                c, r = COMB_COLS - 1 - c, 1 - r
+            c += k
+            out[sig] = 2 * c + r + 1 if 0 <= c < 20 else None
+        return out
+
+    rows, ok_mis = [], True
+    for turned in (False, True):
+        for k in range(-2, 11):
+            m = placed(k, turned)
+            short = lift(m)
+            mount = float((m.translate([0, 0, -short]) ^ plate_m).volume())
+            on = lands(k, turned)
+            hazards = sorted({f"{s} on {SUPPLY_PINS[p]}" for s, p in on.items() if p in (2, 4)} |
+                             {f"GND on {SUPPLY_PINS[p]}" for s, p in on.items() if s == "GND" and p in SUPPLY_PINS})
+            stopped = short >= COMB_STOP_MIN
+            blocked = mount > INTERFERENCE_MIN
+            if (k, turned) == (0, False):
+                good = short < 0.01 and not blocked
+                result = "seated"
+            elif (k, turned) == (20 - COMB_COLS, True):     # turned, at the header's far end: it seats and mounts,
+                good = not hazards                           # so it must put no supply on GND and 5 V on no wire
+                result = "seats and mounts" if short < 0.01 and not blocked else "stopped"
+            else:
+                good = stopped or blocked
+                result = ("stops short on the bench" + (" and is blocked at mounting" if blocked else "") if stopped
+                          else "seats, blocked at mounting" if blocked else "NOT STOPPED")
+            ok_mis &= good
+            rows.append({"columns_toward_pin_40": k, "turned": turned, "bench_short_mm": round(short, 2),
+                         "mount_overlap_with_P2_mm3": round(mount, 2), "result": result, "lands": on,
+                         "hazards": hazards, "ok": bool(good)})
+
+    def open_at(k, z):
+        x, y = header_pin_xy(k)
+        return (comb_m ^ m_box(x - 0.1, x + 0.1, y - 0.1, y + 0.1, z - 0.1, z + 0.1)).volume() < 1e-6
+    places = range(1, 2 * COMB_COLS + 1)
+    through = [k for k in places if open_at(k, L["zw"] + 1.0)]
+    mating_open = all(open_at(k, L["zm"] - 1.0) for k in places)
+    thin = []
+    for z in (L["zw"] + 0.05, L["zw"] + 0.4, (L["zw"] + L["zm"]) / 2, L["zm"] - 0.5, L["zm"] + COMB_HORN_REACH / 2):
+        cs = comb_m.slice(float(z))
+        r = 0.3                         # the 0.6 feature floor
+        op = cs.offset(-r, mf.JoinType.Round, 2.0, 96).offset(r, mf.JoinType.Round, 2.0, 96)
+        thin += [{"z": round(z, 2), "area_mm2": round(c.area(), 3), "x_y_box": [round(v, 2) for v in c.bounds()]}
+                 for c in (cs - op).decompose() if c.area() > 0.05]   # a square corner alone loses 0.019
+    g = lambda k: round(float(comb_m.min_gap(P[k], 10.0)), 3)
+    out = {
+        "through_pockets_at_pins": through, "every_place_open_at_the_mating_face": bool(mating_open),
+        "on_header_plastic": {"overlap_mm3": round(float((comb_m ^ P["pi_black"]).volume()), 4), "gap_mm": g("pi_black")},
+        "to_P2_mm": round(float(comb_m.min_gap(plate_m, 10.0)), 3),
+        "to_pcb_mm": g("pi_pcb"), "to_pins_mm": g("pi_pins"), "to_housings_mm": g("dupont"),
+        "to_gh_lead_mm": g("gh_lead"), "to_heatsink_mm": g("heatsink"),
+        "thin_under_0.6": thin, "placements": rows,
+    }
+    out["ok"] = bool(through == sorted(GH_PINS) and mating_open
+                     and out["on_header_plastic"]["overlap_mm3"] < INTERFERENCE_MIN
+                     and out["on_header_plastic"]["gap_mm"] < 0.01 and out["to_P2_mm"] >= COMB_GAP_MIN
+                     and out["to_pcb_mm"] >= 0.5 and out["to_pins_mm"] >= 0.2 and out["to_housings_mm"] > 0.0
+                     and out["to_gh_lead_mm"] > 0.2 and not thin and ok_mis)
+    return out
+
+
+# ------------------------------------------------------------------ Fallback F: the driver board, adapter, FFC, GH lead (AF)
+def fallback_f(S, routes):
+    """Clearances and lengths of the Fallback F chain. S: the assembly solids by name; routes: proxies.ROUTES
+    (centrelines in the unit frame). A gap of 20.0 means "20 or more" (min_gap's search length). Numbers are
+    rounded to 2 places."""
+    r2 = lambda v: round(float(v), 2)
+    plen = lambda pts: float(sum(np.linalg.norm(np.asarray(b, float) - np.asarray(a, float)) for a, b in zip(pts[:-1], pts[1:])))
+    U = lambda names: union([S[n] for n in names])
+    gap = lambda a, b: r2(a.min_gap(b, 20.0))
+    pi_parts = ["pi_pcb", "pi_metal", "pi_black", "pi_pins", "heatsink", "screws_pi", "j2_pins", "j2_housing"]
+    pi_under = union([U(pi_parts), m_box(PI_X[0], PI_X[1], PI_Y[0], PI_Y[1], PI_Z[1], PI_Z[1] + 2.0)])
+    usba = U(["usba_socket", "usba_lead", "screws_usba"])
+    targets = {"shell": S["shell"], "rear_plate": S["rear_plate"], "bars": S["bars"],
+               "pi_with_underside_allowance": pi_under, "usba": usba}
+    hat = U(["hat_pcb", "hat_header", "hat_parts"])
+    adapter = U(["adapter_pcb", "adapter_parts"])
+    out = {}
+
+    clear = {k: gap(hat, v) for k, v in targets.items()} | {"adapter": gap(hat, adapter)}
+    out["hat"] = {"x": [r2(HAT_X[0]), r2(HAT_X[1])], "s": [r2(HAT_S[0]), r2(HAT_S[1])],
+                  "fpc_edge_x": r2(HAT_F_X1), "fpc_edge_x_max": r2(HAT_F_X1_MAX), "clear_mm": clear,
+                  "ok": bool(HAT_F_X1 <= HAT_F_X1_MAX and min(clear.values()) >= F_CLEAR_MIN)}
+
+    clear = {k: gap(adapter, v) for k, v in targets.items()}
+    out["adapter"] = {"x": [r2(ADAPTER_X[0]), r2(ADAPTER_X[1])], "s": [r2(ADAPTER_S0), r2(ADAPTER_S1)],
+                      "clear_mm": clear, "ok": bool(min(clear.values()) >= F_CLEAR_MIN)}
+
+    ffc = routes["ffc"]
+    route = plen(ffc)
+    slack = FFC_L - route
+    crease_clear = FFC_S_CREASE - FFC_W / 2 - ADAPTER_S1
+    clear = {k: gap(S["ffc"], v) for k, v in targets.items()}
+    out["ffc"] = {"length_mm": r2(FFC_L), "route_mm": r2(route), "slack": r2(slack), "crease_clear": r2(crease_clear),
+                  "crease_from_adapter_end_mm": r2(plen(ffc[0:4])), "crease_from_board_end_mm": r2(plen(ffc[3:])),
+                  "clear_mm": clear,
+                  "ok": bool(0.0 <= slack <= FFC_SLACK_MAX and crease_clear >= FFC_CREASE_CLEAR
+                             and min(clear.values()) >= CABLE_CLEAR_MIN)}
+
+    lens = {pin: plen(pts) for pin, pts in routes["gh_lead"].items()}
+    longest = max(lens.values())
+    min_slack = GH_LEAD_L - longest
+    wires = union([m_tube(pts, GH_WIRE_D, 8) for pts in routes["gh_lead"].values()])
+    gh_targets = {"shell": S["shell"], "rear_plate": S["rear_plate"], "bars": S["bars"],
+                  "pi_except_housings": U(pi_parts), "usba": usba, "hat_header": S["hat_header"], "adapter": adapter,
+                  "dupont_comb": S["dupont_comb"]}
+    clear = {k: gap(wires, v) for k, v in gh_targets.items()}
+    out["gh_lead"] = {"lead_mm": r2(GH_LEAD_L), "route_mm": {str(pin): r2(v) for pin, v in sorted(lens.items())},
+                      "max_route_mm": r2(longest), "min_slack": r2(min_slack),
+                      "reach_len_mm": r2(longest + GH_DRESS_MIN), "service_len_mm": r2(longest + GH_SERVICE_SLACK),
+                      "service_ok": bool(min_slack >= GH_SERVICE_SLACK), "clear_mm": clear,
+                      "ok": bool(min_slack >= GH_DRESS_MIN and min(clear.values()) >= CABLE_CLEAR_MIN)}
+
+    tail = plen(routes["panel_tail"])
+    out["tail"] = {"route_mm": r2(tail), "rise_into_adapter_mm": r2(ADAPTER_CONTACT_N - TAIL_RUN_N),
+                   "ok": bool(abs(tail - TAIL_L) <= TAIL_L_TOL)}
+    out["ok"] = all(out[k]["ok"] for k in ("hat", "adapter", "ffc", "gh_lead", "tail"))
+    return out
 
 
 # ------------------------------------------------------------------ sections

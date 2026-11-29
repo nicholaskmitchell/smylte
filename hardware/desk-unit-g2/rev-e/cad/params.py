@@ -5,6 +5,7 @@ Sources:
   "Fn"  = wedge-fixes.md, must-fix item n;  "Sn" = should-fix item n;  "FG" = its fit-gauge note.
   "CHK" = wedge-spec-check.md, where the fixes say to use the check's corrected number.
   "ALW" = an allowance chosen for a proxy or a provisional part, not a spec number.
+  "AF"  = wedge-spec.md Appendix F (Fallback F) as corrected after stop (b): the driver board portrait in the left bay.
 All lengths are millimetres, angles degrees.
 
 Frames (§1.1): unit frame x right (seen from the front), y up (0 at the desk), z toward the viewer
@@ -150,8 +151,6 @@ ROOF_T = 1.6
 ROOF_X = (-85.0, 85.0)
 ROOF_P0 = (2.00, 95.70)         # hot-side surface through (z, y)
 ROOF_P1 = (23.10, 77.00)        # front edge cut by z = 23.10
-ROOF_NOTCH_X = (47.0, 61.0)
-ROOF_NOTCH_Y = 84.0
 BAND_A_X = [round(-79.2 + 4.4 * i, 3) for i in range(37)]
 BAND_A_Y, BAND_A_Y_SHORT = (80.0, 94.0), (86.0, 94.0)   # i 24–33 shortened
 BAND_A_SHORT_I = range(24, 34)
@@ -192,11 +191,8 @@ BACKER_CORNER_R = 1.0
 BACKER_TAIL_R = 1.0
 PAD = 7.0
 PAD_N = (6.48, 7.98)
-PAD_XS = [(-31.55, 25.78), (26.45, 25.78), (-31.55, 48.78), (26.45, 48.78)]
-SWITCH_POCKETS_X = [(7.9, 22.9), (-24.95, -9.95)]   # S7: 15 wide; the first stops short of the pad at x 22.95
-SWITCH_POCKET_S = (22.1, 34.3)
+# pads, switch pockets and the GH window: the AF block below
 SWITCH_POCKET_DEPTH = 1.5
-GH_WIN = ((-14.5, 9.5), (45.4, 61.4), 1.5)
 
 # ---------------------------------------------------------------- §2.4 P4 key carrier, F4, F5
 P4_X = (82.0, 85.2)             # F5
@@ -264,24 +260,14 @@ TAIL_LEAVE_N = 2.5              # CHK §4
 TAIL_FOLD_C = (9.92, 4.8)       # CHK §4 fold centre (s, n), R 2.4
 TAIL_FOLD_R = 2.4
 TAIL_RUN_N = 7.2
-TAIL_END_S = 22.18 + 3.7
+TAIL_IN = 3.7                   # §3.2 inserted, the stiffener
+TAIL_L, TAIL_L_TOL = 24.0, 0.05 # §3.2 the drawing's 24.0 at zero slack; the model's tolerance
 FOAM_N = (BACKER_N[0] - 1.0, BACKER_N[0])     # 1.0 pads, compressed 0.8 in use (preload is intended)
 FOAM_BOTTOM_X = [-77, -30, 30, 77]      # §3.1
 FOAM_BOTTOM_S = (10.5, 19.5)    # item 8: 10 × 9 on the panel's chin land, short of the window (s 19.7)
 FOAM_W = 10.0
 FOAM_TOP_S = (118.62, 121.62)   # S5: 10 × 3 strips over the panel's land
 FOAM_TOP_X = [-77, -30, 30, 77]
-HAT_X = (-35.05, 29.95)         # §3.2 centre x −2.55
-HAT_S = (22.18, 52.38)
-HAT_N = (8.98, 10.58)
-HAT_HEADER_N = 19.08
-HAT_HEADER_X = (-27.95, 22.85)  # ALW 50.8 long, centred on the HAT
-HAT_HEADER_S = (46.80, 51.88)   # ALW on the GH edge
-FPC_SOCKET = ((-9.55, 7.45), (22.18, 26.18), (6.98, 8.98))     # ALW, centred x −1.05
-HAT_SWITCHES = [((11.2, 20.4), (25.0, 31.0)), ((-21.5, -13.4), (25.0, 31.0))]  # S7 photo reading
-SWITCH_H = 3.5
-GH_SOCKET = ((-8.7, 3.7), (48.38, 52.38), (4.68, 8.98))        # ALW 4.3 tall
-GH_PLUG = ((-8.1, 3.1), (52.38, 58.38), (4.88, 8.78))          # ALW
 
 PI_X, PI_Y = (-16.0, 69.0), (20.0, 76.0)     # §3.3
 PI_Z = (21.5, 23.1)
@@ -298,6 +284,98 @@ J2_X, J2_Y = (49.2, 51.7), 21.8 # §3.3 estimate
 ADP = dict(x=57.8, w=12.0, rec_y=(8.75, 15.25), rec_z=(14.5, 24.5),
            neck_y=(15.25, 19.8), neck_z=(16.65, 23.15))                # ALW USB-C L-adapter body
 USBA_PORT = (-19.0, 49.1, 8.0)  # ALW upper USB 3.0 port mouth (x, y, z)
+
+# ---------------------------------------------------------------- P7 Dupont comb (decision 6, after stop (b))
+# Holds the GH lead's nine Dupont housings (GH_PINS) in their places on the Pi's header, pins 1-24, so they go on in
+# one push. Built in place on the header (unit frame); it prints wire face down. ALW sizes are set from G0.5.
+HEADER_END_X = HEADER_PIN1[0] + HEADER_PITCH / 2      # 61.90: the header plastic's end face at pin 1 (proxies' pi_black)
+COMB_COLS = 12                  # header columns 0-11: pins 1-24
+COMB_POCKET = 2.70              # ALW: square pocket per housing, a 2.50 housing + 0.10 a side; 2.65-2.75 keep 0.6 walls
+COMB_PIN_HOLE = 1.10            # square blind hole per empty pin: 0.64 pins + 0.23 a side, 0.64 walls to the pockets
+COMB_PIN_HOLE_DEPTH = 7.0       # from the mating face; the pins stand 6.0 above the plastic (HEADER_BASE_Z - HEADER_PIN_Z0)
+COMB_WALL = 2.0
+COMB_L = 12.0                   # mating face on the plastic at HEADER_BASE_Z, wire face 12.0 nearer the plate (z 7.0):
+                                # 14.0 housings stand 2.0 proud of the wire face, to push on
+COMB_END_GAP = 0.15             # pin-1 end face and the horn's inner face to the header's end face
+COMB_STANDOFF_CLEAR = 0.5       # horn and cheek to the Ø5.5 standoff at STANDOFF_XY[3], 0.85 from the header's end
+COMB_EXT_T = 1.0                # horn and cheek beyond the end face, before the standoff trim
+COMB_HORN_Y = 74.1              # the horn runs from here to the comb's +y face; trimmed, 0.62 thick at this edge
+COMB_HORN_REACH = 1.5           # past the mating face, down the header's end face to z 20.5 (1.0 short of the PCB)
+COMB_CHEEK_Y = 71.0             # the cheek runs from the comb's -y face to here; below it, it closes pin 1's pocket
+                                # on +x (0.64 thick at this edge)
+COMB_P1_CHAMFER = 1.0           # 45° on the vertical edge at the pin-1 corner (-y, +x): the pin-1 mark
+COMB_ENTRY_CHAMFER = 0.3        # 45° lead-in round every pocket at the wire face, also against elephant's foot
+
+# ---------------------------------------------------------------- AF: Fallback F, the build after stop (b)
+# G0.1 failed. The tail plugs into Rev D's adapter board, flat on the backer, sockets toward the rear; a 24-pin 0.5 mm
+# FFC with one 45° crease runs to the driver board, portrait in the left bay, top face toward the backer, FPC edge +x.
+# The board's x follows from FFC_L and ADAPTER_L (ALW until measured at G0.5): change them and rebuild.
+ADAPTER_W, ADAPTER_L = 34.0, 22.0       # ALW (AF 34 × 22 × 4): across x; along s, lower mouth to upper mouth
+ADAPTER_PCB_T = 1.6                     # ALW
+ADAPTER_S0 = 22.0                       # lower mouth: the tail's 24.0 with its 1.23 rise over the last 4.0
+ADAPTER_S1 = ADAPTER_S0 + ADAPTER_L
+ADAPTER_X = (TAIL_X - ADAPTER_W / 2, TAIL_X + ADAPTER_W / 2)
+ADAPTER_FFC_X = TAIL_X                  # ALW: upper socket in line with the lower one
+ADAPTER_N = (BACKER_N[1], BACKER_N[1] + ADAPTER_PCB_T)   # flat on the backer, polyimide tape at its sides
+ADAPTER_SOCKET_W, ADAPTER_SOCKET_D, ADAPTER_SOCKET_H = 17.0, 4.0, 2.0   # ALW, as the driver board's
+ADAPTER_CONTACT_N = ADAPTER_N[1] + 0.35 # ALW: tail and FFC lie here in its sockets
+TAIL_RISE_S = ADAPTER_S0 - 4.0          # the tail leaves n 7.2 here and rises to the mouth
+# driver board in its own frame: u along the long edge from the photo's left end, v from the GH edge (0) to the
+# FPC edge (30.2), top face up (readings of §3.2, S7, G0.2 unchanged)
+HAT_L, HAT_W = 65.0, 30.2
+HAT_N = (8.98, 10.58)
+HAT_HEADER_N = 19.08
+SWITCH_H = 3.5
+HAT_UV_FPC = ((22.5, 39.5), (26.2, 30.2))            # 2.0 tall, mouth at v 30.2
+HAT_U_FPC_C = 31.0
+HAT_UV_GH = ((26.25, 38.65), (0.0, 4.0))             # ALW 4.3 tall
+HAT_UV_PLUG = ((26.85, 38.05), (-6.0, 0.0))          # ALW
+GH_PLUG_N = (4.88, 8.78)                              # ALW
+HAT_UV_HEADER = ((7.1, 57.9), (0.5, 5.58))           # ALW, bottom face, GH edge
+HAT_UV_SWITCHES = [((9.55, 18.75), (21.38, 27.38)), ((43.35, 51.45), (21.38, 27.38))]   # Display, Interface
+HAT_UV_TSSOP = ((34.95, 41.95), (15.38, 22.38))      # ALW 1.2 tall, bottom face
+HAT_UV_INDUCTOR = ((21.45, 25.95), (15.88, 20.38))   # ALW 2.5 tall, bottom face
+HAT_UV_HOLES = [(3.5, 3.6), (61.5, 3.6), (3.5, 26.6), (61.5, 26.6)]
+HAT_UV_POCKETS = [((7.05, 22.05), (18.08, 30.28)), ((39.9, 54.9), (18.08, 30.28))]
+HAT_UV_GH_WIN = ((20.45, 44.45), (-9.02, 6.98))
+HAT_CONTACT_N = HAT_N[0] - 0.35         # ALW
+FFC_L = 50.0                            # bought; type A or B from the F chain rehearsal
+FFC_W, FFC_T = 12.5, 0.1
+FFC_IN = 3.7
+FFC_N = BACKER_N[1] + 0.12
+FFC_DROP, FFC_RISE = 2.5, 3.0
+FFC_SLACK, FFC_SLACK_MAX = 2.0, 4.0
+FFC_CREASE_CLEAR = 2.0
+HAT_F_S1 = 87.18                        # board's u 0 end; its other end at s 22.18 as the direct plug
+FFC_S_CREASE = HAT_F_S1 - HAT_U_FPC_C   # 56.18
+HAT_F_X1 = round(ADAPTER_FFC_X - FFC_RISE - (FFC_L - FFC_SLACK - 2 * FFC_IN
+                 - math.hypot(FFC_DROP, ADAPTER_CONTACT_N - FFC_N) - (FFC_S_CREASE - ADAPTER_S1 - FFC_DROP)
+                 - math.hypot(FFC_RISE, HAT_CONTACT_N - FFC_N - FFC_T)), 2)   # -28.30, FPC edge
+HAT_F_X0 = round(HAT_F_X1 - HAT_W, 2)   # -58.50, GH edge
+HAT_F_X1_MAX = PI_X[0] - 3.0            # -19.0
+
+
+def hat_f(uv):
+    """((u0, u1), (v0, v1)) in the driver board's frame to ((x0, x1), (s0, s1)) on the backer (AF)."""
+    (u0, u1), (v0, v1) = uv
+    return (HAT_F_X0 + v0, HAT_F_X0 + v1), (HAT_F_S1 - u1, HAT_F_S1 - u0)
+
+
+HAT_X, HAT_S = hat_f(((0.0, HAT_L), (0.0, HAT_W)))
+PAD_XS = [(HAT_F_X0 + v, HAT_F_S1 - u) for u, v in HAT_UV_HOLES]
+SWITCH_POCKETS = [hat_f(r) for r in HAT_UV_POCKETS]
+GH_WIN = (*hat_f(HAT_UV_GH_WIN), 1.5)
+GH_LEAD_L = 180.0                       # ALW: wire length, the back of the GH plug to the back of a Dupont housing; the
+                                        # kit's lead is "about 20 cm" overall, less the plug and a 14 mm housing. Measure at G0.5.
+GH_DRESS_MIN = 10.0                     # the shortest wire must have this much beyond its drawn route (a hard check)
+GH_SERVICE_SLACK = 35.0                 # §7.1 step 12: a target reported in the check, not a failure
+GH_PASS = (-17.5, 77.0, 17.0)           # past the Pi's top-left corner, behind its PCB, under the roof
+GH_RUN_Y, GH_DROP_Z = 77.0, 3.0
+COMB_X0 = HEADER_PIN1[0] - (COMB_COLS - 1) * HEADER_PITCH - COMB_POCKET / 2 - COMB_WALL   # 29.34; comb_layout()["x0"]
+GH_COMB_PASS = (COMB_X0 - 0.84, GH_RUN_Y, HEADER_BASE_Z - COMB_L - 1.1)   # past P7's -x end, below its wire face
+GH_WIRE_D = 0.8
+CABLE_CLEAR_MIN = 0.5                   # drawn wires and FFC to P1, P2, bars, Pi parts, the board's header, P7
+F_CLEAR_MIN = 3.0                       # board and adapter to P1, P2, bars, Pi (+2.0 underside), USB-A parts
 
 # ---------------------------------------------------------------- fasteners (§7.2)
 M3_HEAD_D, M3_HEAD_H, M3_L = 5.7, 1.65, 6.0   # item 5: M3 × 6 button heads (ISO 7380) in the counterbores
@@ -316,3 +394,5 @@ SKIN_MIN = 0.6                  # item 1 (option A): material left under a reces
 # vent areas (S1 formula, CHK §7): the gap under the case, and the port block that half-blocks band B
 UNDER_CASE_GAP_AREA = 1517.0    # §5.2: 481.6 perimeter × 3.5, allowing for the feet
 PORT_BLOCK_X = (-19.0, 2.0)     # ALW: the port block's x span (proxies), behind which band B counts half
+COMB_GAP_MIN = 0.4              # P7 to anything of P2 (the corner standoff is nearest), closed
+COMB_STOP_MIN = 1.0             # a misplaced P7 must stand at least this proud of the header plastic on the bench

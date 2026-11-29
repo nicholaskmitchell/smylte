@@ -5,7 +5,7 @@ from build123d import (Plane, Location, Pos, Box, Cylinder, Polygon, SlotOverall
                        extrude, Compound)
 import manifold3d as mf
 
-from params import SIN, COS, TOE_Y, TOE_Z
+from params import SIN, COS, TOE_Y, TOE_Z, HEADER_PIN1, HEADER_PITCH
 
 # ------------------------------------------------------------------ frames
 S_DIR = np.array([0.0, COS, -SIN])      # up the face
@@ -21,6 +21,12 @@ def unit(x, s, n):
 def face_sn(y, z):
     """Unit (y, z) to face (s, n), §1.1."""
     return SIN * (TOE_Z - z) + COS * (y - TOE_Y), COS * (TOE_Z - z) - SIN * (y - TOE_Y)
+
+
+def header_pin_xy(k):
+    """Pi header pin k (1–40) in the unit frame, §3.4."""
+    col = (k - 1) // 2
+    return HEADER_PIN1[0] - HEADER_PITCH * col, HEADER_PIN1[1] + (HEADER_PITCH if k % 2 == 0 else 0.0)
 
 
 # build123d plane whose local (X, Y, Z) is (x, s, −n)
