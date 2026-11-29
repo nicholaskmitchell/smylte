@@ -151,9 +151,10 @@ Pi's power-button pads, chooses the view and shuts the box down.
 
 It fetches the frame over loopback,
 `http://127.0.0.1:8080/api/public/display/<token>.bin?invert=1&w=800&h=480`,
-with `&mode=…&tabs=1` for a view of the desk key and `&screen=…` for the
-shutdown and update screens. It needs no wifi and no TLS: the request never
-leaves the box.
+with `&mode=…&tabs=1&face=desk` for a view of the desk key and `&screen=…` for
+the shutdown and update screens. The fetch of a display's stored view (Desk key
+off) and the screens carry no `face`. It needs no wifi and no TLS: the request
+never leaves the box.
 
 **Status:** tested in CI against the server and Waveshare's driver, **not yet
 run on hardware**.
@@ -164,7 +165,7 @@ run on hardware**.
 | --- | --- |
 | Board | Raspberry Pi 5. 2 GB is enough for the server plus the panel |
 | OS | Raspberry Pi OS Lite (64-bit) 2026-10-06 or later. That is Debian 13 "Trixie" with Python 3.13. Not the "Legacy" Bookworm image, whose Python 3.11 `setup.sh` refuses. Not the desktop image either: its labwc binds the power key to `pwrkey`, which logind's drop-in cannot stop |
-| Panel | The **Waveshare e-Paper Driver HAT (Rev2.3 or later)** with the 7.5" V2 panel, seated on the 40-pin header. The jumpered Pico-ePaper-7.5 module is the alternative (see "Pico module instead of the HAT") |
+| Panel | The **Waveshare e-Paper Driver HAT (Rev2.3 or later)** with the 7.5" V2 panel, seated on the 40-pin header. The jumpered Pico-ePaper-7.5 module is the alternative (see "Pico module instead of the HAT"). In the Rev E desk unit the HAT is off the header, on its own GH1.25 lead (see "Wiring") |
 | Key | One momentary key, wired across the Pi 5's J2 pads (the power-button breakout). The onboard power button is the same signal, so you can test before the case exists |
 | Leads | Female-female jumper leads, 20 cm or shorter, for the Pico module only |
 | Packages | `python3-libgpiod`, `python3-spidev` and `gpiod`: all already in the Lite image; `apt install` them if missing |
@@ -176,6 +177,12 @@ Wire with the Pi unplugged.
 **The HAT.** Seat it on the 40-pin header and set its switches: Display Config
 **B** and Interface **0** (4-wire SPI). Its power switch is BCM18, which is the
 default `SMYLTE_PANEL_PWR_PIN`, so there is nothing to configure.
+
+**In the desk unit (Rev E)** the HAT lies on the backer and its kit lead runs to
+nine header pins: VCC 1, GND 6, RST 11, PWR 12, BUSY 18, DIN 19, DC 22, CLK 23
+and CS 24, its plugs held in the printed comb P7
+(`hardware/desk-unit-g2/rev-e/index.html`, § II step 08). The signals are the
+header's own, so nothing is configured differently.
 
 **The key.** Wire the key across the two J2 pads.
 
@@ -217,7 +224,9 @@ seated Pico would boot and fight the Pi on the same wires.
 5. In Settings → Displays, add a display: **Screen** *E-ink*, **Panel size**
    800 × 480, and **turn on "Desk key (Today · Now · Calendar)"**. Without it
    the key cannot change the view. Today and Now read the display's lists,
-   Calendar its calendars. Copy its token, or the whole URL.
+   Calendar its calendars. Copy its token, or the whole URL. Keep its rotation
+   at 0 or 180: the desk face is drawn only at those. Set Settings → General →
+   Home timezone, so the desk's day ends at your midnight.
 6. `sudo ~/smylte/deploy/panel-setup.sh`. It checks the box, writes
    `/etc/default/smylte-panel` (once: see "Settings"), installs the client, the
    udev rule, the power-off and update units and the logind drop-in, asks for
@@ -263,7 +272,9 @@ this unit.**
 - Let go after about a second for the second hold too. It counts if it began
   within 10 s of "Shut down?" being drawn, even while the draw is still running.
 - Taps are coalesced. The tab strip along the bottom changes first (a partial
-  refresh), and the page follows 0.5 s after the last tap (a fast refresh).
+  refresh of its own 44 rows), and the page follows 1.5 s after the last tap and
+  at least 0.5 s after its strip has finished (a fast refresh, or a full one when
+  it is due).
 - The key has a budget: 12 view-change refreshes, refilled one per 50 s. A tap
   needs two left, one for its strip and one for its page. When they run out,
   taps are ignored and the Status line says `key resting; try again in N s`.
@@ -369,7 +380,9 @@ the values first.
 | Variable | Values | Default | Meaning |
 | --- | --- | --- | --- |
 | `SMYLTE_PANEL_PWR_PIN` | a free BCM pin, or `none` | `18` (also when unset or empty) | The Driver HAT's power switch. `none` uses no pin |
-| `SMYLTE_PANEL_REFRESH` | `fast` or `full` | `fast` | `fast`: the key's tab strip is a partial refresh, and every other refresh that allows one (pages, the prompt, leave paints, the wake paint and routine new frames) is fast, with a full refresh after every 5 (`FULL_EVERY`). `full`: every refresh is full |
+| `SMYLTE_PANEL_REFRESH` | `fast` or `full` | `fast` | `fast`: the key's tab strip is a partial refresh, and every other refresh that allows one (pages, the prompt, leave paints, the wake paint and routine new frames) is fast, with a full refresh after 5 partial (strip) refreshes or 5 fast ones, counted apart (`FULL_EVERY`, `FAST_EVERY`). `full`: every refresh is full |
+| `SMYLTE_PANEL_STRIP_WINDOW` | `on`, `inside` or `off` | `on` (also when unset or empty) | `on`: the strip's partial refresh sends its own rows only, with PT_SCAN 1 as Waveshare sends it. `inside`: the same rows with PT_SCAN 0, for the hardware test. `off`: the whole frame, as before. A file written before this setting existed has no line for it, which means `on` |
+| `SMYLTE_PANEL_COALESCE_S` | 0.5 to 3.0, one decimal | `1.5` | Seconds after the last tap before the page is drawn |
 | `SMYLTE_PANEL_IDLE_RETURN_S` | `0`, or 60–86400 | `0` (off) | Seconds with no key before the glass goes back to Today. It is a routine refresh, so the 180 s floor applies |
 | `SMYLTE_PANEL_KEY` | `auto` or `off` | `auto` | `off`: the service never opens the key, and `panel-setup.sh` leaves logind alone, so a press powers the box off |
 
@@ -379,8 +392,9 @@ it installs or removes the logind drop-in. After changing any other setting,
 
 ### What it does
 
-- The 180 s floor holds before every routine refresh (a new frame, the 23 h
-  repaint, the idle return), across restarts, crashes and reboots. The key's
+- The 180 s floor holds before every routine refresh (a new frame, the forced
+  repaint, the idle return, the first refresh of a new day), across restarts,
+  crashes and reboots. The key's
   refreshes are exempt from it, and the budget bounds them. The last refresh's
   time, of any kind, is kept on CLOCK_BOOTTIME in
   `/var/lib/smylte-panel/state.json`, and is written before a refresh starts.
@@ -389,19 +403,37 @@ it installs or removes the logind drop-in. After changing any other setting,
   is not running. On the HAT, deep sleep leaves PWR and RST high, on purpose.
 - It paints only a frame whose headers say exactly 800×480 `mono-hlsb-inverted`,
   48,000 bytes, and for a view the view it asked for.
-- The strip is a partial refresh. The key's pages, the prompt, leave paints, the
-  wake paint and routine new frames are fast refreshes. A
-  full refresh follows after every 5 fast or partial ones (`FULL_EVERY`), and
-  the "Off" screen, `--clear`, the 23 h repaint and the first paint after a
-  start are always full, except that the prompt is always fast, even when it is
-  the first paint after a start (the way back from it is then full). With
+- The strip is a partial refresh of its own rows (436–480, or 0–44 at rotation
+  180, as the server's `X-Display-Tab-Strip` says). The key's pages, the prompt,
+  leave paints, the wake paint and routine new frames are fast refreshes. A full
+  refresh follows after 5 partial ones or 5 fast ones, counted apart
+  (`FULL_EVERY`, `FAST_EVERY`), so with view switches only it lands on every
+  fifth switch's page. The "Off" screen, `--clear`, `--paint`, the forced
+  repaint, the first page or routine refresh of a new day (a tab strip drawn before it is
+  still partial) and the first paint after a start are
+  always full, except that the prompt is always fast, even when it is the first
+  paint after a start (the way back from it is then full). With
   `SMYLTE_PANEL_REFRESH=full`, every refresh is full.
-- It repaints in full at least every 23 h, even if nothing changed, and within
-  23 h of the service's latest start even after a reboot. The 23 h are measured
-  from the last full refresh, so fast and partial ones do not reset them. If the
+- It repaints in full at least every 25 h once a full refresh has recorded the
+  server's day (`X-Display-Day`), and every 23 h with a server that sends none,
+  even if nothing changed, and within that time of the service's latest start
+  even after a reboot. That time is measured
+  from the last full refresh, so fast and partial ones do not reset it. If the
   last full refresh happened with a synced clock and the clock syncs again after
   the boot, it keeps that refresh's wall-clock time, give or take the 180 s floor
   and up to 15 s to notice the sync.
+- Midnight: the first page or routine refresh of a new day is full; a tab strip before it
+  stays partial. A frame with a new
+  `X-Display-Day` is painted in full; on a 304 the panel fetches again without
+  its ETag and paints that in full. The 180 s floor still holds, and the next
+  poll comes no later than 30 s after midnight (`X-Display-Day-Ends-In`). The
+  journal says `the server's day is …: the next refresh is full`.
+- The desk face: every view fetch asks for `face=desk`. On a 422 that is not
+  `views-off` (the server cannot draw the desk face at rotation 90 or 270) the
+  panel shows the server's own face for the view at once, the Status line ends
+  `· desk face off: …`, and it asks again at its next routine fetch once 15 min
+  have passed. An older smylted that does not know `face` answers with its own
+  face and no 422.
 - The batch guard: a partial refresh that takes longer than 1.0 s
   (`QUICK_PARTIAL_MAX_S`), or a fast refresh longer than 3.0 s
   (`QUICK_FAST_MAX_S`), looks like a panel from before the 2023 batch. The
@@ -459,6 +491,20 @@ it installs or removes the logind drop-in. After changing any other setting,
   it prints `panel: up to date`, `panel: updated` or `panel: refused: …` (exit 3,
   nothing changed) as its last line.
 - Before storing the panel: `--clear` paints it white and stops the service.
+- `sudo ~/smylte/deploy/panel-setup.sh --paint FILE` paints a 48,000-byte frame
+  in full, after the 180 s floor, and leaves the service stopped so the glass
+  keeps it; `sudo systemctl start smylte-panel` brings the view back, 180 s or
+  more after the paint. The frame is 800×480, one bit a pixel, 1 = black, MSB
+  leftmost, rows of 100 bytes: the body of `.bin?invert=1&w=800&h=480`. To paint
+  the desk face's type sheet, on the server box:
+
+  ```sh
+  cd ~/smylte/backend && .venv/bin/python -m smylted desk-preview --out /tmp/desk
+  .venv/bin/python -c 'import sys; from PIL import Image; im=Image.open(sys.argv[1]).convert("1"); open(sys.argv[2],"wb").write(bytes(255-b for b in im.tobytes()))' /tmp/desk/type-scale-1bit.png /tmp/desk/type-scale.bin
+  sudo ~/smylte/deploy/panel-setup.sh --paint /tmp/desk/type-scale.bin
+  ```
+
+  At rotation 180, rotate the image 180° first.
 - `--uninstall` removes everything, including any `systemctl edit` override,
   `/etc/default/smylte-panel`, the udev rule, the `smylte-panel-key` group, the
   power-off and update units and the logind drop-in. Then delete the display in Settings.
@@ -479,6 +525,8 @@ last frame`.
 | No journal line. `--keytest` says `no pwr_button input device (is gpio_keys loaded?)`, and `--status` says `no pwr_button input device (gpio_keys not loaded?)`. The journal may say `key: cannot open …` | The Pi has no `pwr_button` input device, or the unit cannot read it. The service looks again every 10 s | Check the key's wiring. `panel-setup.sh --status` shows the node and its group; re-run `panel-setup.sh` to install the udev rule |
 | `desk key off: turn on Desk key for this display in Settings → Displays` (the Status line ends `· desk key off: …`) | The server answered 422 `views-off`. The panel shows the display's stored view, and taps do nothing | Turn on Desk key for the display in Settings → Displays. The panel asks again at its next fetch at least 15 min after the last check (later with a refresh interval over 15 min), or at once after `sudo systemctl restart smylte-panel` |
 | `desk key off: smylted is too old for the desk key — update it` | The server does not know the `mode` parameter | Pull and restart smylte |
+| `desk face off: …` (the Status line ends `· desk face off: …`) | The server cannot draw the desk face for this display, at rotation 90 or 270. Each view shows the server's own face | Set the display's rotation to 0 or 180 in Settings → Displays. The panel asks again within 15 min, or at once after `sudo systemctl restart smylte-panel` |
+| `panel-setup: FILE is N bytes; a frame for this panel is exactly 48000 (firmware/README.md, --paint)` (on the terminal, from `panel-setup.sh --paint`) | The file is not a panel frame | Make it as "Day to day" says |
 | `key resting; try again in N s` | The key's budget is spent (12, refilled one per 50 s). Taps are ignored | Wait |
 | `no confirm screen yet` | A hold was ignored: the "Shut down?" screen has not been fetched yet. It is fetched in the background after the first successful fetch, and kept in `/var/lib/smylte-panel` | Wait a minute and hold again. If it stays, smylted is probably too old |
 | `logind still powers off on a press — re-run panel-setup.sh`, or `the key does nothing — re-run panel-setup.sh` | The logind drop-in does not match `SMYLTE_PANEL_KEY`: with `auto` it is missing, with `off` it is present | `sudo ~/smylte/deploy/panel-setup.sh` |
@@ -534,8 +582,14 @@ Do these once, at bring-up.
      systemd restarts it, `pinctrl get 17` must read low. That shows
      `ExecStopPost` ran. This matters because the Pi 5 keeps a GPIO output's
      level after its process dies.
-- Strip partials: tap five times, each after several idle minutes. The tab must
-  change cleanly with no ghost, and then a full refresh comes.
+- Strip partials: tap five times, each after several idle minutes so the panel
+  sleeps between them. The tab must change cleanly with no ghost, nothing above
+  the strip may change, and the fifth switch's page is a full refresh. Repeat
+  with `SMYLTE_PANEL_STRIP_WINDOW=off` and compare.
+- Midnight: leave it on past local midnight on each view, with the home timezone
+  set. The journal says `the server's day is …: the next refresh is full`, then a
+  full refresh comes at about 00:00:30, or at the floor.
+- `--paint` the type sheet and read it at 60 cm.
 - A clean shutdown with the key: hold, let go, tap. Then press the key once: the
   Pi boots and Today is drawn.
 - The update, three ways. Each is hold, let go, hold again, let go, tap on
@@ -571,7 +625,8 @@ The panel's life is only guaranteed between 0 and 40 °C. A Pi 5 gives off about
 2.4–4 W in the box.
 
 - Use the Active Cooler and a vented enclosure, with a low intake and a high
-  exhaust.
+  exhaust. The Rev E desk unit is the exception: it uses a passive heatsink and
+  its duct, not the Active Cooler.
 - Keep a 10–15 mm gap plus a thin insulating sheet between the Pi and the back of
   the panel, and do not blow the exhaust at the panel.
 - `vcgencmd measure_temp` shows the Pi's temperature.
@@ -588,7 +643,8 @@ The panel's life is only guaranteed between 0 and 40 °C. A Pi 5 gives off about
 `backend/tests/test_firmware_pi_*.py` check:
 
 - the contract against the live server routes;
-- the driver against Waveshare's own driver, read as source (never executed);
+- the driver against Waveshare's own driver, read as source (never executed), the
+  strip's window included;
 - the loop, floor and signals on fakes;
 - the unit and script against the client's constants, and the updater
   (`deploy/smylte-panel-update.sh`) run against fake `systemctl`, `runuser`,

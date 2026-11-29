@@ -14,7 +14,8 @@ Rebuild whenever any of its inputs changes:
 
 - `record/template.html`: the page, with `{{NAME}}` placeholders;
 - `viewer/parts.json`: the model, embedded as is;
-- `report.json`: the numbers in the byline, the ledgers, the bed-size table and the fastener rows;
+- `report.json`: the numbers in the byline, the ledgers, the bed-size table and the fastener rows, and
+  `design_checks.fallback_f` and `design_checks.dupont_comb` for the Fallback F and P7 numbers;
 - `screen/today-half-1bit.png`: the panel's screen in the viewer, embedded as a data URI. It must be 800 × 480.
 
 The build is deterministic: the same inputs give the same bytes.

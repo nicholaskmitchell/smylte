@@ -53,23 +53,51 @@ weights: accent is solid ink, the highlighter is a 25% hatch, the wash is
 dropped." Solid ink turned a full day's rewards into the heaviest marks on the
 panel: twelve notes became a grid of black squares, and the washing became
 black silhouettes that hid their own pegs. On 17 Nov the owner chose a pen hatch
-instead (`backend/smylted/drawing/paper.py`):
+instead, and since then each kind of reward prints the way it reads
+(`backend/smylted/drawing/paper.py`):
 
 - accent marks in the interface (ticks, strikes) stay solid ink;
 - an accent fill in a drawing 8 units across or more is a pen hatch at about the
   coral's 40% tone, always inside its ink outline, on the opposite diagonal to
-  the highlighter's;
-- a smaller fill is solid ink, and a round reward (a fruit) stays solid at any
-  size with a paper glint, as the owner's choice put it ("small ones like fruit
-  stay solid with a paper glint"): a disc with a glint reads as fruit, a hatched
-  disc as a button;
-- the wash and the glow are dropped.
+  the highlighter's; a smaller fill is solid ink;
+- a round reward stays solid at any size with a paper glint, as the owner's
+  choice put it ("small ones like fruit stay solid with a paper glint"): a disc
+  with a glint reads as fruit, a hatched disc as a button. The tree's and the
+  vegetable patch's fruit, the seedlings' buds, the tide pool's anemones and the
+  tent's cones print so;
+- a flat reward that is paper in life prints as paper inside its ink outline
+  (`paper='light'`), with one solid detail: the desk's notes (cards with a pin,
+  28 Nov), the pond's lilies and the bicycle's flowers (a solid heart) and the
+  kitchen's rolls (their score line). A hatched flower read as a button and a
+  glinted one as a berry;
+- every reward that is showing keeps 2 px of paper round its outline, clear of
+  every tone and fine line of the scene;
+- the wash and the glow are dropped. Each subject draws its own paper
+  composition instead, with light and mid tones, solids and a fine pen, never
+  the light drawing converted.
 
 The sentence to amend in the design system's README, if the owner wants the
-system to say so: "Colour roles become ink weights: accent marks are solid ink
-and accent fills in an illustration a 40% pen hatch inside their ink outline
-(solid below 8 units), the highlighter is a 25% hatch, the wash and glows are
-dropped."
+system to say so: "Colour roles become ink weights: accent marks are solid ink;
+accent fills in an illustration are a 40% pen hatch inside their ink outline
+(solid below 8 units), round ones solid with a paper glint, and paper things
+paper inside their outline; the highlighter is a 25% hatch; the wash and glows
+are dropped, and each drawing is redrawn for ink."
+
+## The desk face: choices the owner made on 28 Nov
+
+The desk face (`backend/smylted/display/desk.py`) follows the app except in
+these places, each the owner's choice at stop (b) of the desk unit's Rev E:
+
+- **The calendar's compact clock.** An event's line starts with its start time
+  in Hanken 500 at 18 px ("9", "9:30", "14:00", no am or pm), and the clock is
+  dropped when the title would get under 48 px. That is a change from the app's
+  own calendar.
+- **The all-day band.** In 1-bit the highlighter's 25% screen breaks an 18 px
+  title, so an all-day event is marked by a 2 px solid band under its title,
+  with the highlighter's skewed ends, broken round every descender.
+- **Done rows are struck, not muted.** They follow the display's hide-done
+  settings, as the app's lists do; one that is shown keeps its tick and strike
+  at full ink, since one bit cannot mute it as the app's grey does.
 
 ## The app icon: a deviation the owner chose
 
@@ -113,3 +141,16 @@ things that close (a canopy, a rock, a bush) or is a soft blob with no outline
 and its ground by night. Never a band across the
 width, and never an outlined slab of land under the ground line, which floats
 like an island once it is closed inside the picture.
+
+On paper (the desk unit) each subject has its own composition, drawn for ink and
+never converted (`PAPER = True` and a `'paper'` branch in its `render`). It reads
+only its own random stream (`rng.fork('paper')`), so the light and dark drawings
+stay byte for byte what they were. It draws no wash, glow or ambient motion, and
+no overdue or focus marks, because the panel pins the hour to noon, focus off
+and overdue to none (`display/desk.py`, `day_state`). Its tones sit at least 3.6
+units inside the lines that bound them, a solid never sits on a separately
+jittered outline it must meet, and its noon sun stands its rays 4.2 to 4.6 units clear of
+its ring (4.4 in most), so that at one bit no more than one ray in twenty touches it. `backend/tests/test_drawing_desk.py`
+holds every paper subject to its frame and its joins, a 2 px ring of paper round
+every reward, and no two rewards fused, except the desk's cards, which touch at two pairs in the
+test's samples (decision 22.4).

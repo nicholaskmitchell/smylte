@@ -298,6 +298,27 @@ instances of the same woff2 files.
 - The grid is always six weeks, so the layout never changes height and forces a
   full-panel flash.
 
+**The desk unit's face is its own.** `face=desk` draws Field notes for one panel,
+the Rev E desk unit's 800×480 Waveshare 7.5" V2 read at arm's length
+(`display/desk.py`). It sets Newsreader for anything read and Hanken Grotesk for
+the strip and the small print, with no mono, no italic and nothing under 18 px,
+because one fixed panel can carry one fixed type table, tested glyph by glyph in
+1-bit. Its checks, ticks, strikes and tab underline are the app's own marks
+(`display/marks.json`, held to `Marks.tsx` by a drift test), seeded from the
+app's task key, so a row is ticked the same way on the desk as in the app. "No
+grey" bends twice, on purpose. The highlighter behind the next task is a 25%
+screen kept 2 px clear of every glyph, and the day's drawing prints its own pen
+hatches: each subject has a composition drawn for ink, never the light drawing
+thresholded. Neither reaches the strip (rows 436–479), which stays pure ink and
+paper because the panel redraws it alone with a partial refresh. On the
+calendar's 18 px lines the screen would break words, so an all-day event gets a
+2 px band under its title instead, and an event's compact clock is dropped when
+the title would get under 48 px. Done rows follow the display's hide-done
+settings, as the app's lists do. The face ships in 1-bit. A 4-grey render exists
+for previews only, with no route and no grey refresh on the Pi: a grey page takes
+about 2.1 s on every switch, clearing its ghosting takes a 1-bit refresh first,
+and the type gains nothing.
+
 **Small panels are told, not smeared.** The month needs about 360×260. Below
 that the panel says it is too small and names a mode that fits, and Settings
 warns as soon as the size is typed. Above it, the grid is sized by column width,
@@ -324,11 +345,25 @@ the stored mode included. `screen` (one of `confirm`, `off`, `confirm-update`,
 screen: the shutdown prompt, the off notice, or one of the key update's
 screens. It works on every display, reads nothing of the owner's, and cannot be
 combined with `mode` or `tabs`.
-Four headers describe the answer: `X-Display-Mode` (the view drawn, on every
+
+`face=desk`, on `.bin`, `.png` and `.bmp`, draws the Rev E desk unit's Field
+notes face instead of the wall face: the same view from the same reads, so it
+needs no setting, drawn for 800×480 at rotation 0 or 180 only, with its own
+44-row strip and, on Today, the day's drawing. Any other size or rotation is a
+422 with `X-Display-Error: desk-face`. It cannot be combined with `palette` or
+`screen`. Its bytes change with the data and the day, never with the clock.
+
+Six headers describe the answer: `X-Display-Mode` (the view drawn, on every
 `.bin` view response), `X-Display-Screen` (on screens), `X-Display-Tab-Strip`
-(the strip's half-open rows in the buffer, such as `440-480`, present only when
-one was drawn; at rotation 90 and 270 there is no strip) and `X-Display-Error`
-(`views-off`, on the 422). The first three ride on the 304 as well.
+(the strip's half-open rows in the buffer, `440-480` for the wall face's strip
+and `436-480` for the desk face's, present only when `tabs=1` asked for one; at
+rotation 90 and 270 the wall face draws no strip), `X-Display-Day` and
+`X-Display-Day-Ends-In` (on every `.bin` view response: the owner's day the
+bytes were drawn for, and the whole seconds left until that day's midnight, 0
+once it has passed, 23 or 25 hours on a change of summer time), and
+`X-Display-Error` (`views-off` or `desk-face`, on the 422). All but the error
+ride on the 304 as well, because a view can be the same bytes either side of
+midnight.
 
 **Refresh and caching.** E-ink is limited to one refresh every three minutes,
 because panel makers say faster refreshes damage the screen permanently. That
@@ -345,7 +380,8 @@ itself. A switchable display's URL reaches all three views. It is 32 bytes,
 reaches one read-only call, and *New URL* re-keys a
 display in place, keeping its configuration so there's no reason to leave a
 leaked token in use. Settings → Displays → "Preview every display mode" previews every mode at real panel
-sizes without creating tokens.
+sizes without creating tokens, and with its face switch draws the desk face at
+800×480, turned 0 or 180.
 
 ## Shares
 
@@ -1096,6 +1132,51 @@ mid-refresh.
 **The clock gate.** A Pi has no RTC battery unless one is fitted, and the server
 on the same box would render the wrong day before NTP answers. So the first fetch
 waits for the clock to sync, or for 300 s of uptime if the box is offline.
+
+**The desk face on view fetches only.** Every view fetch asks for `face=desk`;
+the fetch of a display's stored view (Desk key off) and the screens never do,
+because the desk face always draws its three tabs, which would promise views on
+a display whose key cannot switch them. A 422 that is not `views-off` (the
+server draws the desk face only at rotation 0 and 180) turns it off at once,
+with no backoff: the same view comes again without it, the Status line says why,
+and the panel asks for it again at its next routine fetch once 15 min have
+passed. A smylted that predates `face` ignores it and answers with its own face.
+
+**The strip's partial refresh sends the strip alone.** With rows,
+`display_partial(old, new, rows=…)` sets the panel's window to the strip and
+sends only its rows, 4,400 bytes to each RAM plane, as Waveshare's C
+`Display_Part` does, and refuses a frame that differs from the glass outside
+them. That keeps the page out of the partial and saves about 0.17 s of SPI.
+Whether the controller leaves the rest of the glass alone when its RAM there is
+stale after deep sleep is for the hardware to settle, so
+`SMYLTE_PANEL_STRIP_WINDOW=off` keeps the full-window partial.
+
+**Partial and fast refreshes are counted apart.** A windowed partial drives only
+the strip and a fast refresh the whole glass, so each kind counts to 5 on its own
+(`FULL_EVERY`, `FAST_EVERY`) before a full refresh. The strip is never refused
+for a full refresh that is due, except for a tap between the fifth strip and the
+full page after it. With view switches only, the full refresh lands on every
+fifth switch's page. The state file is version 3; versions 1 and 2 migrate with a
+full refresh due.
+
+**Midnight comes from the server.** The owner's day is the server's, in its home
+timezone. Every `.bin` view response says the day it was drawn for
+(`X-Display-Day`) and how long that day has left (`X-Display-Day-Ends-In`). The
+panel records the day of its last full refresh and makes the first page or
+routine refresh of a new day full (a tab strip stays partial; a 304 on a new day brings
+a fetch without the ETag, painted in full). It polls no later than 30 s after midnight. The forced repaint becomes 25 h
+once a full refresh has recorded a day, so it backs up a missed midnight instead
+of landing an hour before every one; with a server that sends no day it stays
+23 h.
+
+**The page waits for the taps to stop.** It follows 1.5 s after the last tap
+(`COALESCE_S`) and never sooner than 0.5 s after its strip has finished
+(`STRIP_READ_S`), so a second tap usually lands before a page is spent on the
+view it leaves.
+
+**`--paint` leaves the service stopped.** It paints a 48,000-byte frame in full,
+after the floor, because a running service would draw its view over it 180 s
+later, too soon to read a type sheet at 60 cm.
 
 ## Licence
 

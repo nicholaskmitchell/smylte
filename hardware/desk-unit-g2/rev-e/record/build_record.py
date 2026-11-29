@@ -32,17 +32,18 @@ OUT_MD = os.path.join(REV_E, "hardware-tests.md")
 
 PETG = 1.27          # g/cm³, as cad/params.py
 BED = 180.0          # the A1 mini's bed, mm
-# The stability estimate (spec:549) was 527 g with 189 g of PETG; the rest is bars, boards and panel.
-NON_PETG_G = 527 - 189
+# The stability estimate (spec:549) was 527 g with 189 g of PETG; the rest is bars, boards and panel. Fallback F
+# adds Rev D's adapter board, the FFC and the GH lead's extra 50 mm, about 5 g (estimate).
+NON_PETG_G = 527 - 189 + 5
 
 # § I and § III names, in the report's order
 PART_NAMES = {
     "shell": "P1 Shell", "rear_plate": "P2 Rear plate", "backer": "P3 Backer", "key_carrier": "P4 Key carrier",
     "fit_gauge": "P5 Fit gauge", "fit_gauge_choc": "P5b Choc coupon", "fit_gauge_usbc": "P5c USB-C coupon",
-    "fit_gauge_vent": "P5d Vent coupon", "key_shoe": "P6 Key shoe (print 4)",
+    "fit_gauge_vent": "P5d Vent coupon", "key_shoe": "P6 Key shoe (print 4)", "dupont_comb": "P7 Dupont comb",
 }
-UNIT = {"shell": 1, "rear_plate": 1, "backer": 1, "key_carrier": 1, "key_shoe": 2}
-WITH_GAUGE = {"shell": 1, "rear_plate": 1, "backer": 1, "key_carrier": 1, "key_shoe": 4,
+UNIT = {"shell": 1, "rear_plate": 1, "backer": 1, "key_carrier": 1, "key_shoe": 2, "dupont_comb": 1}
+WITH_GAUGE = {"shell": 1, "rear_plate": 1, "backer": 1, "key_carrier": 1, "key_shoe": 4, "dupont_comb": 1,
               "fit_gauge": 1, "fit_gauge_choc": 1, "fit_gauge_usbc": 1, "fit_gauge_vent": 1}
 GAUGE_SET = ["fit_gauge", "fit_gauge_choc", "fit_gauge_usbc", "fit_gauge_vent"]
 
@@ -102,10 +103,10 @@ FINISHES = [
 TESTS = [
     ("Print first", [
         {"name": "Fit gauge and coupons (G1)",
-         "do": "Print P5 with P5b, P5c and P5d on one plate, face band down on textured PEI. Drop the panel in "
-               "display down, push it against the left wall, and count 0.1 mm paper strips in the right-hand gap. "
-               "Try the switch in P5b, the supply's plug in P5c, and look along the slot in P5d. Lay the real-size "
-               "Today print-out in the frame to check the 9.78 mm border.",
+         "do": "Print P5 with P5b, P5c and P5d on one plate, face band down on textured PEI, and P7 beside them, "
+               "wire face down. Drop the panel in display down, push it against the left wall, and count 0.1 mm "
+               "paper strips in the right-hand gap. Try the switch in P5b, the supply's plug in P5c, and look "
+               "along the slot in P5d. Lay the real-size Today print-out in the frame to check the 9.78 mm border.",
          "pass": "Main wall 6 strips, the tight tab 4, the loose tab 8. Overall width 174.8 ± 0.3 mm. Top gap about "
                  "6 strips. An even border and a clean bevel. P5b: the switch enters from the flange side, both "
                  "clips catch, it does not rock, and the bridge is straight. P5c: the overmold passes with 0.5 mm or "
@@ -117,24 +118,31 @@ TESTS = [
                    "30 min; it has not been sliced."},
     ]),
     ("Gates, before any other part is printed", [
-        {"name": "G0.1 Tail contact side",
-         "do": "Fit the driver board on the Pi, top face up. Prop the panel display-down on a 12–14 mm stack so the "
-               "tail lies level with the socket mouth. Slide the tail straight in, with no fold, twist or S-bend, "
-               "close the latch and run Waveshare's 7.5\" V2 demo. It needs no printed part. The owner's 28 Nov "
-               "test went through Rev D's adapter board and a white FFC, Fallback F's chain, so it does not count: "
-               "plug the panel's own tail straight in.",
-         "pass": "The image updates with the panel display-down: build as drawn. If it works only display-up, use "
-                 "Fallback F, which changes the backer and moves P2's roof notch.",
-         "record": "Which way up it worked, and a photo."},
+        {"name": "G0.1 Fallback F chain",
+         "do": "The direct plug failed on 28 Nov, so this tests Fallback F's chain on the bench, laid as it will go "
+               "in. Use a 2.5 mm card for the backer. Fold the panel's tail once 180° backward round the card's edge "
+               "into the adapter board's lower socket, the adapter flat on the card with its sockets away from it. "
+               "Check which type Rev D's white FFC is: type A if its bare contacts are on the same face at both "
+               "ends. Plug a type A FFC into the adapter's upper socket, crease it once at 45° and plug it into the "
+               "driver board, lying top face toward the card. Load P7 (printed at test 01) with the kit lead's "
+               "housings by the map in § II step 08, push it onto the Pi's header, and run test 08's continuity "
+               "check, each contact of the GH plug to its header pin and nothing else, before the Pi is first "
+               "powered with the lead. Then plug the GH1.25 plug into the driver board. Then power the Pi and run Waveshare's 7.5\" V2 demo. If it does not draw, try "
+               "the type B FFC; then turn the adapter over, propped 2.5 mm off the card, and try both types again.",
+         "pass": "The demo draws, and a second run draws the same. With the adapter's sockets away from the card, "
+                 "build as drawn with the FFC type that worked. If only the adapter turned over works, P3 gains "
+                 "four pads for it and is redrawn before it is printed.",
+         "record": "Which FFC type drew, which type Rev D's white FFC is, which way up the adapter was, and a photo "
+                   "of the chain."},
         {"name": "G0.2 Driver board layout",
          "do": "Look at the driver board: which long edge carries the 2×20 header. Done on 28 Nov.",
          "pass": "The header is on the GH1.25 edge, opposite the FPC socket, as drawn. Passed on 28 Nov.",
          "record": "A photo of the board's header edge: the owner's of 28 Nov."},
         {"name": "G0.3 Switches",
-         "do": "Set Display Config to B (0.47R) and Interface Config to 0 (4-line SPI). Neither switch can be read "
-               "in the 28 Nov photos, so Display Config's position is unknown: look at the board itself.",
-         "pass": "Both are set before the board goes on the backer. After that they face the backer.",
-         "record": "Both settings."},
+         "do": "Set Display Config to B (0.47R) and Interface Config to 0 (4-line SPI). Done on 28 Nov.",
+         "pass": "Both are set before the board goes on the backer; after that they face the backer. Passed on "
+                 "28 Nov.",
+         "record": "Both settings: B and 0, reported on 28 Nov."},
         {"name": "G0.4 J2",
          "do": "Lay two pins of the press-fit strip on the J2 pads and pass a 1.0 mm bit through the holes. Then "
                "press the two pins in on the bare Pi, with the board supported.",
@@ -142,13 +150,30 @@ TESTS = [
                  "start, J2 option B needs a holder on P2 that is not modelled, or two solder joints.",
          "record": "The pitch, the bit fit, and whether the pins started."},
         {"name": "G0.5 Bought parts",
-         "do": "Measure, with a ruler: the adapter's socket axis below the Pi's USB-C mouth, the supply plug's "
-               "overmold, the USB-A lead's cutout and ear pitch, the GH lead's length, the heatsink's height and the "
-               "Dupont housing's length.",
-         "pass": "The adapter's axis falls within the window's y 10.5–13.5. The heatsink is 12.5 mm or less. The "
-                 "Dupont housing is 14.0 mm or less; 15.0 still clears. The GH lead is under 20 cm. The USB-A cutout "
-                 "and ears match P2's provisional 30 mm pitch, or P2 is changed before it is printed.",
-         "record": "Every measurement."},
+         "do": "Measure, with a ruler: the USB-C adapter's socket axis below the Pi's USB-C mouth, the supply "
+               "plug's overmold, the USB-A lead's cutout and ear pitch, the heatsink's height and its outline, the "
+               "Dupont housing's length, the height of the Pi header's black plastic and the height of the driver "
+               "board's female header. Measure the GH lead as the wire from the back of its plug to the back of a "
+               "Dupont housing, and look at its far end. Measure Rev D's adapter board from the mouth of one "
+               "socket to the other, its width and its height, and see whether both sockets are on the same face "
+               "and in line. Measure the FFC you will use: its length, its width and its stiffeners' length, and "
+               "see where the crease falls against the stiffener. Push one of the lead's Dupont housings into a "
+               "pocket of P7, printed with the gauge set.",
+         "pass": "The USB-C adapter's axis falls within the window's y 10.5–13.5. The heatsink is 12.5 mm or less "
+                 "tall, and its outline stays within unit y 67.4 over x 29–63, P7's side. The Dupont housing is "
+                 "13.0–15.0 mm long: 15.0 still clears the wire bend, and P7 needs 1.0 mm of it proud. The header's "
+                 "plastic is 2.0 mm or taller, so P7's horn stays clear of the board. The driver board's female "
+                 "header is 12 mm or less (the CAD takes 8.5). The FFC's stiffener is 3.7 mm or more inserted, and "
+                 "the crease falls clear of it. The housing goes into P7's pocket with light thumb pressure and "
+                 "stays when P7 is turned over; if it falls out, reprint P7 with `COMB_POCKET = 2.65`, and if it "
+                 "needs pliers, with 2.75. The GH lead's wire is {GH_SERVICE_LEN} mm or longer, which keeps 35 mm for "
+                 "drawing the rear plate back; from {GH_REACH} mm it reaches, with less to spare, and shorter does "
+                 "not reach. The CAD takes {GH_LEAD_ALW} mm until it is measured. Its far end is nine single Dupont "
+                 "housings. The adapter board's and the FFC's sizes and the lead's length are set in "
+                 "`cad/params.py` (`ADAPTER_L`, `ADAPTER_W`, `FFC_L`, `GH_LEAD_L`), and the CAD is rebuilt with "
+                 "every check passing, before P3 is printed. The USB-A cutout and ears match P2's provisional 30 mm "
+                 "pitch, or P2 is changed before it is printed.",
+         "record": "Every measurement, the values set in the CAD, and the pocket size that holds the housings."},
     ]),
     ("The unit: fit, key, screen and heat", [
         {"name": "Key carrier and clamp",
@@ -158,6 +183,32 @@ TESTS = [
          "pass": "The socket's sleeves meet the pins; their handedness is unverified. Continuity holds through the "
                  "tug and the 50 presses. If the clamp fails, make two solder joints on the loose socket, off the Pi.",
          "record": "The sleeve fit and the clamp results."},
+        {"name": "Dupont comb (P7)",
+         "do": "Before mounting the Pi. Load P7 as in assembly step 08, checking each wire against the map. Push it onto the "
+               "header in one go, horn over the header's end at pin 1. With the Pi unpowered, check continuity from "
+               "each contact of the GH plug to its header pin, probed on the pin's tail on the other side of the "
+               "board. Still unpowered, try P7 one column toward pin 40 and watch it stop short, then seat it "
+               "again. Lower the Pi onto the standoffs and look along the corner standoff.",
+         "pass": "No housing falls out when P7 is turned over. P7 seats in one push, its whole underside on the "
+                 "header's plastic and the horn against the header's end. Continuity matches the map, and nothing "
+                 "else: VCC to pin 1, GND 6, RST 11, PWR 12, BUSY 18, DIN 19, DC 22, CLK 23, CS 24. One column "
+                 "toward pin 40 it stands about {COMB_SHORT} mm proud, the horn on the plastic. Mounted, the horn "
+                 "and the cheek clear the corner standoff, by {COMB_STANDOFF} mm as drawn. If the Pi will not go "
+                 "down onto the standoffs, P7 is a column toward pin 1: take the Pi off and fit P7 again.",
+         "record": "The pocket size used, the continuity results, the stand-off one column over, and the gap at the "
+                   "standoff."},
+        {"name": "Fallback F in the unit",
+         "do": "At assembly step 07, check that the tail reaches the adapter board with the adapter flat, and that "
+               "the FFC reaches the driver board on its pads. With the unit closed, let the panel make 20 refreshes "
+               "or more: taps through the views and routine frames. Then take out the four screws, draw the rear "
+               "plate back as far as the lead allows, up to about 35 mm, unplug the GH plug at the board through "
+               "the left bay, and plug it in again.",
+         "pass": "The adapter lies flat with its lower mouth at s 21–23.5, the board sits on all four pads, and the "
+                 "FFC lies flat on both legs. Every refresh draws the whole image, with no offset, no garbled rows "
+                 "and no missing lines. The plug comes out and goes back in without the rear plate coming further "
+                 "back.",
+         "record": "Where the adapter and the board landed, any refresh that went wrong, how far back the plate came, "
+                   "and how the plug came out."},
         {"name": "Key tap and hold",
          "do": "Run `sudo ~/smylte/deploy/panel-setup.sh --keytest`. With the case closed, make 50 taps; try presses "
                "held 0.6–1 s; hold 1 s, then tap; hold twice; press while the Pi is off.",
@@ -186,41 +237,65 @@ TESTS = [
          "pass": "No tip and no slide on the key. The sideways pull is well over 1 N.",
          "record": "The results against the estimates: about {MASS_STAND} g, tips at 11.7 N, slides at μ under 0.19 "
                    "at 1 N, top edge 1.02 N backward and 1.17 N forward."},
-        {"name": "Greys",
-         "do": "1-bit: on the glass, look at the highlighter's 25% screen and the drawing's hatches (37.6% ink). "
-               "4-grey: the panel, bought from Waveshare in mid-Nov 2026, is of the batch sold after 24 Oct 2023 "
-               "that supports it, but its four steps have not been seen yet; watch the 4-grey part of Waveshare's "
-               "demo for them. Only if 4-grey is chosen, run `panel.py --greytest`, which is built after stop (b).",
-         "pass": "The screen and the hatches read as tone, not noise. With 4-grey: four distinct steps.",
-         "record": "Photos, whether the demo's 4-grey part shows four steps, L* per step if you have a meter, and "
-                   "whether the grey refresh flashes and how long it takes (Waveshare quotes 2.1 s)."},
+        {"name": "Tone in 1-bit",
+         "do": "On the glass, look at Today: the highlighter's 25% screen behind the next task, and the drawing's "
+               "hatches (37.6% ink) and light tone. The 4-grey part of Waveshare's demo showed four distinct steps "
+               "on 28 Nov; 1-bit ships, so 4-grey needs no test here.",
+         "pass": "The screen, the hatches and the light tone read as tone, not noise or stripes.",
+         "record": "Photos at arm's length and close up."},
+        {"name": "Drawings on the glass",
+         "do": "Review the eleven new drawings in `screen/drawings-1bit.png` (all fourteen subjects at none, half "
+               "and all done) before painting any. For each of the 14 drawing subjects, make Today at half done and "
+               "at all done with `python -m smylted desk-preview --subject` and the subject's name, turn each into "
+               "a frame as firmware/README.md says for the type sheet, and paint it with `--paint`. Read each at "
+               "arm's length. Then, with the service running, tick a task while Today shows, and look again after "
+               "the panel redraws and after the next full refresh.",
+         "pass": "The light tone reads as grey, not stripes. The solids (the feeder's roof and opening, the kite's "
+                 "quarters, the bookshelf's frame, bookend and cat, the starfish and the crab, the bicycle's tyres, "
+                 "the tent's doorway, the soil and the coping) leave no ghost after the next full refresh. The "
+                 "glints, about 2 px, show. The feeder's heap reads as seed, not a face. The fine pen on the "
+                 "kitchen's doors and the pond's ripples reads as unbroken lines, and the mid hatch on the pads, "
+                 "pines and ivy as tone.",
+         "record": "Photos of each, and which item any subject fails."},
         {"name": "Ghosting",
-         "do": "After a full refresh, make 5 strip partials and 5 fast pages, photographing each under raking "
-               "light; then a full refresh. Repeat with the case closed and warm.",
-         "pass": "The full refresh leaves no residue. Between full refreshes the ghosting is acceptable to the eye, "
-                 "and rows outside the strip's window do not change.",
-         "record": "Photos, and the count at which ghosting first shows. Keep N = 5 or change it."},
+         "do": "After a full refresh, with nothing changing and the idle return off (the default), tap to the next "
+               "view five times, a few minutes apart so the panel sleeps between them: 5 strip partials and 4 fast "
+               "pages, then the 5th page is full. Photograph each under raking light. Repeat with the case closed "
+               "and warm, and once with `SMYLTE_PANEL_STRIP_WINDOW=off`.",
+         "pass": "The full refresh leaves no residue. Between full refreshes the ghosting is acceptable to the eye. "
+                 "With the strip window on, nothing above the strip changes over the 5 strips.",
+         "record": "Photos, and the count at which ghosting first shows. Keep `FULL_EVERY` and `FAST_EVERY` at 5 or "
+                   "change them, and say which strip window you keep."},
         {"name": "Type legibility",
          "do": "Print the real-size PDFs at 100%; the 100 mm bar must measure within 0.5 mm. Read them at 60 cm. "
-               "Then paint the type sheet on the glass with `--paint`, after stop (b).",
+               "Then paint the type sheet on the glass with `--paint` (firmware/README.md says how to make its "
+               "frame) and read it at 60 cm.",
          "pass": "Every role reads at 60 cm. Watch the 18 px Small role: its 2.65 mm cap subtends about 15.2′.",
          "record": "Any role and size that fails, the highlighter's halo, and the g at 48–52 px, a hairline break "
                    "already accepted."},
         {"name": "Partial-refresh speed",
          "do": "Film at 60 fps or more. Time from the key's release to the strip starting and to the strip "
-               "finishing, with the windowed strip on and off. Time the full and fast refreshes too. Try a coalesce "
-               "of 1.0, 1.5 and 2.0 s.",
+               "finishing, with `SMYLTE_PANEL_STRIP_WINDOW` at `on`, `inside` and `off`. Time the full and fast "
+               "refreshes too. Try `SMYLTE_PANEL_COALESCE_S` at 1.0, 1.5 and 2.0.",
          "pass": "The strip starts within about 0.5 s and finishes within about 0.9 s; both are estimates and lower "
-                 "bounds. No partial goes over 1.0 s, or the batch guard turns the quick modes off.",
-         "record": "All the times, `PT_SCAN` 0 against 1, and the coalesce you prefer."},
+                 "bounds. The journal's `painted … strip (partial) in N s, refresh M s` has M, the refresh phase, "
+                 "under 1.0 s, or the batch guard turns the quick modes off. The page starts the coalesce time "
+                 "after the last tap, and never sooner than 0.5 s after its strip.",
+         "record": "All the times, `PT_SCAN` 0 (`inside`) against 1 (`on`), and the coalesce you prefer."},
         {"name": "Strip orientation",
-         "do": "Show Today on the glass and tap once.",
-         "pass": "The strip and its underline land along the chin, and the page reads upright. If the strip lands at "
-                 "the top, the panel's row 0 is at the tail's edge: set the rotation to 180 and look again.",
+         "do": "Show Today on the glass and tap through all three views. Then, if you like, set the display's "
+               "rotation to 90 in Settings → Displays, watch the next refresh, and set it back.",
+         "pass": "Each view is the desk face, with the strip and its underline along the chin and the page upright. "
+                 "If the strip lands at the top, the panel's row 0 is at the tail's edge: set the rotation to 180 "
+                 "and look again. At 90 the Status line says `desk face off` and the glass shows the server's wall "
+                 "face.",
          "record": "The rotation, 0 or 180, that puts the strip at the chin."},
         {"name": "Midnight full refresh",
-         "do": "After stop (b). Leave the unit on past local midnight on each view in turn: Today, Now and Calendar.",
-         "pass": "Each view gets one full refresh at midnight, and Today's drawing changes.",
+         "do": "Set the home timezone in Settings → General. Leave the unit on past local midnight on each view in "
+               "turn: Today, Now and Calendar, with `journalctl -u smylte-panel -f` open.",
+         "pass": "On each view the journal says `the server's day is …: the next refresh is full`, and a full "
+                 "refresh follows at about 00:00:30, or at the 180 s floor. Today's date and drawing change with no "
+                 "tap. Now repaints in full even when nothing on it changed.",
          "record": "The time of the refresh on each view, and the ghosting before and after."},
         {"name": "Temperature, case closed",
          "do": "Tape thermocouples to the panel's back at the SoC's height and at the top band. Read them after 1 h "
@@ -332,6 +407,19 @@ def values(report, meta):
                                             json.dumps(w["note"], ensure_ascii=False)))
 
     stand = int(Decimal(repr((NON_PETG_G + unit_g) / 10)).quantize(Decimal(1), rounding=ROUND_HALF_UP)) * 10
+    comb = report["design_checks"]["dupont_comb"]
+    one_over = [p for p in comb["placements"] if p["columns_toward_pin_40"] == 1 and not p["turned"]]
+    if len(one_over) != 1:
+        fail("report.json's dupont_comb check has no single placement one column toward pin 40")
+    ff = report["design_checks"].get("fallback_f")
+    if ff is None:
+        fail("report.json has no fallback_f check: rebuild the CAD")
+    gh, ffc = ff["gh_lead"], ff["ffc"]
+
+    def longest_bridge(part):
+        spans = [o["bridge_span"] for o in P[part]["overhangs"] if o.get("bridge")]
+        return max(spans) if spans else 0
+
     wm = report["design_checks"]["wordmark_layer1"]
     foam = report["design_checks"]["foam_pads"]
     return {
@@ -355,7 +443,15 @@ def values(report, meta):
         "KEY_UP": r(kn["key"]["centre_y"], 0), "KEY_REAR": r(kn["key"]["centre_z"], 0),
         "KEY_PROUD": r(kn["key"]["proud"]), "KEY_CUT": r(kn["key"]["cut_s"]),
         "SADDLE_J2": r(kn["saddle_to_j2_housing"], 2),
-        "HAT_TO_PI": r(kn["hat_header_to_pi_underside_allowance"], 2),
+        "HAT_TO_PI": r(kn["hat_to_pi"], 1), "HAT_TO_P2": r(ff["hat"]["clear_mm"]["rear_plate"], 2),
+        "FFC_SLACK": r(ffc["slack"], 1), "FFC_CREASE_A": r(ffc["crease_from_adapter_end_mm"], 1),
+        "FFC_CREASE_B": r(ffc["crease_from_board_end_mm"], 1),
+        "GH_LEAD_ALW": r(gh["lead_mm"], 0), "GH_SLACK": r(gh["min_slack"], 0), "GH_REACH": r(gh["reach_len_mm"], 0),
+        "GH_SERVICE_LEN": r(gh["service_len_mm"], 0),
+        "GH_TO_P2": r(gh["clear_mm"]["rear_plate"], 2), "GH_TO_PI": r(gh["clear_mm"]["pi_except_housings"], 1),
+        "BRIDGE_P1": r(longest_bridge("shell")), "BRIDGE_P2": r(longest_bridge("rear_plate")),
+        "COMB_MIN_WALL": r(P["dupont_comb"]["min_wall"]["mm"], 2),
+        "PRINTED_WORD_CAP": words(len(meta["printed"])).capitalize(),
         "MARK_NARROW": r(wm["narrowest_face_between_parts"]["mm"], 2),
         "MARK_COUNTER": r(wm["counters"][0]["area_mm2"], 2),
         "FOAM_TOP": r(foam["top_margin_to_window"]), "FOAM_BOTTOM": r(foam["bottom_margin_to_window"]),
@@ -363,6 +459,8 @@ def values(report, meta):
         "BED_SHELL": bed_text(P["shell"]["bed_mm"]), "BED_REAR": bed_text(P["rear_plate"]["bed_mm"]),
         "BED_BACKER": bed_text(P["backer"]["bed_mm"]), "BED_CARRIER": bed_text(P["key_carrier"]["bed_mm"]),
         "BED_GAUGE": bed_text(P["fit_gauge"]["bed_mm"]), "BED_SHOE": bed_text(P["key_shoe"]["bed_mm"]),
+        "BED_COMB": bed_text(P["dupont_comb"]["bed_mm"]),
+        "COMB_SHORT": r(one_over[0]["bench_short_mm"]), "COMB_STANDOFF": r(comb["to_P2_mm"]),
         "BED_TABLE": "\n".join(rows),
         "FASTENER_ROWS": "\n".join(fast),
         "FINISH_ROWS": "\n".join(fin),
