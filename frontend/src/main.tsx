@@ -24,6 +24,10 @@ import { SharePage } from './components/SharePage'
 import { markReady, startAndroidHost } from './android'
 import { startCaptionSync } from './desktop'
 import { startSystemAccent } from './system-accent'
+import { markIosWebApp } from './ios-web-app'
+
+// Before anything renders, so the stylesheet knows on the first frame (ios-web-app.ts).
+markIosWebApp()
 
 // /book/<token> is the public client-booking page: no session, no login — the
 // branch happens before mount so the authed shell (and its /api/me call) never

@@ -12,6 +12,21 @@
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
 }
+/* iOS Home Screen web apps: iOS 27 blurs the top ~40pt of the page and gives no way
+   to turn it off, unless it finds an opaque, full-width fixed element at the very
+   top edge, and then fills the status bar solid instead (WebKit bugs 329103 and
+   325807; ios-web-app.ts sets the attribute). The strip, which App.tsx renders
+   just before the shell, is that element; the shell starts below it, so nothing
+   scrolls under it, and a dialog's scrim (fixed over the whole screen, later in
+   the DOM) still covers it. No `pointer-events: none`: WebKit's search ignores it
+   anyway, and the strip covers nothing that takes a tap. */
+.status-strip { display: none; }
+:root[data-ios-web-app] { --status-strip-h: 12px; }
+:root[data-ios-web-app] .status-strip {
+  display: block; position: fixed; top: 0; left: 0; right: 0;
+  height: var(--status-strip-h); background-color: var(--bg);
+}
+:root[data-ios-web-app] .shell { padding-top: var(--status-strip-h); }
 /* Classic's views, under the top bar. A column like the shell, so each view's
    root takes `flex: 1` of it exactly as it did as the shell's own child.
 

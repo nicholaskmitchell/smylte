@@ -151,6 +151,21 @@ describe('the sidebar layout', () => {
   })
 })
 
+describe('the iOS status strip', () => {
+  // styles/app.css shows it only in an iOS Home Screen web app; what it looks
+  // like there is measured in ios-web-app.browser.test.tsx. Here: it is in the
+  // tree exactly beside the shell, as the shell's previous sibling, and hidden
+  // from assistive technology.
+  it('is rendered just before the shell', async () => {
+    render(<App />)
+    await waitFor(() => expect(m.getSettings).toHaveBeenCalled())
+    const strip = shell().previousElementSibling
+    expect(strip).toHaveClass('status-strip')
+    expect(strip).toHaveAttribute('aria-hidden', 'true')
+    expect(document.querySelectorAll('.status-strip')).toHaveLength(1)
+  })
+})
+
 describe('the sidebar layout, further', () => {
   it('lends the Calendar its calendars and task lists the same way', async () => {
     m.calendars.mockResolvedValue([calendar('c1', 'Family'), calendar('c2', 'Work')])

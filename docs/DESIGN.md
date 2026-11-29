@@ -622,6 +622,20 @@ the layer before. A text field is never refocused, because that opens a phone's
 keyboard, and focus the closing action put elsewhere is left there. This applies
 in browsers and the desktop clients as well.
 
+**iOS Home Screen web app.** iOS 27 puts a frosted blur across the top of a site
+opened from the Home Screen, reaching about 40pt below the status bar even at
+scroll top, and there is no setting to turn it off. Today's weekday and the top
+of the day's drawing sat under it. `theme-color` and the status-bar meta do not
+reach it. WebKit hides the blur and fills the status bar with a solid colour when
+it finds an opaque, full-width fixed element, at least about 11px tall, at the
+very top edge (WebKit bugs 329103 and 325807). So the page carries a 12px strip in
+the page colour, fixed at the top (`.status-strip`, which `App.tsx` renders just
+before the shell). It shows only in an iOS Home Screen web app (`ios-web-app.ts`
+sets `data-ios-web-app`) and only while the app shell is on screen. The shell
+starts 12px lower there, so nothing scrolls under the strip, and a dialog's scrim
+still covers it. On a tablet the sidebar's column, in `--paper`, starts under the
+strip, so the strip caps it with 12px of the page colour.
+
 ## Desktop client
 
 **A host, not a rewrite.** Each client hosts the engine its OS already has

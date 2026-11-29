@@ -1623,6 +1623,9 @@ export function App() {
     // exists to paint (and any click already in flight against it).
     <ShellProvider value={shell}>
     <AddActionProvider register={adds.register}>
+    {/* iOS Home Screen web apps only (styles/app.css, ios-web-app.ts): beside the
+        shell, so it is on screen exactly when the shell is. */}
+    <div className="status-strip" aria-hidden="true" />
     <div className="shell" data-layout={layout}
       data-display={displayMode ? '' : undefined}>
       {focusOpen ? (
