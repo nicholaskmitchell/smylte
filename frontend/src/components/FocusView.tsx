@@ -200,8 +200,8 @@ export function FocusView({
     [entries, tasks, loaded, session, failedLists])
   // The tally counts EVERY open row, set-aside ones included: "3 / 8 done" is a
   // fact about the day, and setting a row aside did not do it. `openAll` is the
-  // queue's open rows, so it leaves untimed habits out: it answers "is there
-  // work to start", and `openRows` below is the count of the day.
+  // queue's open rows, which leave untimed habits out, so `openRows` below adds
+  // them back: it is the count of the day.
   const openAll = useMemo(() => queueOf(entries, tasks, loaded, null, failedLists).open.length,
     [entries, tasks, loaded, failedLists])
   // An untimed habit is never in the queue, but while one is open the day is not done.

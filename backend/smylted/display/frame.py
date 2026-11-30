@@ -374,7 +374,8 @@ def untimed_habit(row: Mapping[str, Any]) -> bool:
     """True for a habit row with no time to it: no estimate, or 0 minutes.
 
     Focus skips these (service.py, `_focus_queue_rows`), and so does the desk
-    face's next task, which mirrors the app's focus card. A focus session is
+    face's next task while a timed row is still open; with none left it shows
+    the open habit rather than "All done". A focus session is
     time spent on something; a habit with no time to it (water the plants) is
     ticked from the list, not worked. Twin of `frontend/src/focus.ts::untimedHabit`.
     """
