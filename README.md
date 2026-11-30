@@ -158,7 +158,8 @@ what to change for other setups. The full guide, including backups, is in
 
 Smylte was built with the assistance of AI coding tools, mainly Anthropic's
 Claude via Claude Code. The design decisions, the review, and what ships are
-mine. Commits made with AI assistance carry a `Co-Authored-By` trailer.
+mine. A pull request prepared with AI assistance says so on the last line of
+its description.
 
 ## License
 
