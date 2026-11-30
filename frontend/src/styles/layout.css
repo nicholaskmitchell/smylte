@@ -330,9 +330,10 @@
 /* ---- Today ---------------------------------------------------------------
    The day at the same measure as a list, or — past TODAY_SIDE_COLUMN_MIN
    (TodayView.tsx), which marks the pane `data-cols="two"` — the day and the
-   calendar strip side by side at a wider one. The header, the day's load and
-   the composer take whichever measure the rows below them have, so their
-   right edges line up. The strip stays in view while the day scrolls. */
+   calendar strip side by side at a wider one. The header, the day's load, the
+   focus card, the list head and the composer take whichever measure the rows
+   below them have, so their right edges line up. The strip stays in view
+   while the day scrolls. */
 /* One column is the wrapper as a plain block; two is a grid. The wrapper is
    there either way (TodayColumns), so crossing the width moves no row. */
 .today-pane[data-cols="two"] .today-cols {
@@ -346,8 +347,14 @@
   .shell[data-layout="sidebar"] .today-pane > .content-head,
   .shell[data-layout="sidebar"] .today-pane > .today-load,
   .shell[data-layout="sidebar"] .today-pane > .cal-partial,
+  .shell[data-layout="sidebar"] .today-pane > .fn-list-head,
   .shell[data-layout="sidebar"] .today-pane > .composer-foot {
     padding-right: max(var(--gutter), 100% - var(--today-measure) - var(--gutter));
+  }
+  /* The focus card is a bordered box, so its edge stops at the measure: a
+     margin, not padding. Its left margin (the gutter) is Field notes'. */
+  .shell[data-layout="sidebar"] .today-pane > .focus-card {
+    margin-right: max(var(--gutter), 100% - var(--today-measure) - var(--gutter));
   }
   .shell[data-layout="sidebar"] .today-pane > .scroll {
     padding-right: max(0px, 100% - var(--today-measure) - 2 * var(--gutter));

@@ -288,6 +288,64 @@ describe('Today', () => {
       expect(menu.top).toBeGreaterThanOrEqual(btn.bottom)
       expect(menu.top - btn.bottom).toBeLessThanOrEqual(10)
     })
+
+  // Field notes' header, focus card and list head, in TodayView's order and as
+  // direct children of the pane. The card and the list head are the two things
+  // the measure missed: on a wide window they ran to the window's edge while the
+  // header and the rows stopped at it.
+  const notes = (cols: 'one' | 'two') => `
+    <div class="content today-pane"${cols === 'two' ? ' data-cols="two"' : ''}>
+      <div class="content-head today-head fn-head">
+        <div class="fn-date"><span class="fn-weekday">Friday</span><span class="fn-day">September 25</span></div>
+        <div class="fn-drawing"></div>
+      </div>
+      <section class="focus-card" aria-label="Write the report">
+        <button class="focus-card__title"><span class="focus-card__text">Write the report</span></button>
+        <div class="focus-card__foot"><button class="btn focus-card__go">Start working</button></div>
+      </section>
+      <div class="fn-list-head">
+        <div class="fn-head-text"><span class="content-title">Today</span><span class="content-sub today-count">1 of 3 done</span></div>
+        <div class="fn-head-tools"><button class="today-linkish fn-plan">Plan my day</button></div>
+      </div>
+      <div class="scroll"><div class="today-cols"><div class="today-main">
+        <ul class="today-list"><li class="today-row"><span class="today-title">Write the report</span></li></ul>
+      </div></div></div>
+    </div>`
+  const contentRight = (el: Element) => box(el).right - parseFloat(getComputedStyle(el).paddingRight)
+
+  it.each([[2400, 'one'], [2400, 'two']] as const)(
+    'holds the focus card and the list head to the measure at %i (%s column)', async (w, cols) => {
+      await viewport(w, 900)
+      const host = await mount(desk({ main: notes(cols) }))
+      const pane = host.querySelector('.today-pane')!
+      const gutter = parseFloat(getComputedStyle(pane).getPropertyValue('--gutter'))
+      const head = contentRight(host.querySelector('.content-head')!)
+      const scroll = host.querySelector('.scroll')!
+      // A row keeps the gutter inside the scroll's content edge (--row-inset
+      // comes out of its padding), so the rows' edge is that edge less the gutter.
+      const rows = contentRight(scroll) - gutter
+      const card = box(host.querySelector('.focus-card')!).right
+      const listHead = contentRight(host.querySelector('.fn-list-head')!)
+      expect(box(pane).right - head, 'vacuity: the header is held to a measure').toBeGreaterThan(300)
+      expect(Math.abs(rows - head), 'the rows are not at the header\'s edge').toBeLessThanOrEqual(1)
+      expect(Math.abs(card - head), 'the focus card runs past the measure').toBeLessThanOrEqual(1)
+      expect(Math.abs(listHead - head), 'the list head runs past the measure').toBeLessThanOrEqual(1)
+      if (cols === 'one') {
+        expect(Math.abs(contentRight(host.querySelector('.today-row')!) - head), 'the row is not at the header\'s edge')
+          .toBeLessThanOrEqual(1)
+      }
+    })
+
+  it('leaves the focus card and the list head the width of the pane when the measure is wider than it', async () => {
+    await viewport(1024, 900)
+    const host = await mount(desk({ main: notes('one') }))
+    const pane = box(host.querySelector('.today-pane')!)
+    const gutter = parseFloat(getComputedStyle(host.querySelector('.today-pane')!).getPropertyValue('--gutter'))
+    const card = box(host.querySelector('.focus-card')!)
+    expect(Math.abs(card.left - (pane.left + gutter))).toBeLessThanOrEqual(1)
+    expect(Math.abs(card.right - (pane.right - gutter))).toBeLessThanOrEqual(1)
+    expect(parseFloat(getComputedStyle(host.querySelector('.fn-list-head')!).paddingRight)).toBeCloseTo(gutter, 0)
+  })
 })
 
 describe('the toast', () => {
