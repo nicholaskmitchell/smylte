@@ -9,6 +9,7 @@ import {
 import { useFieldNotes, useIsMobile, useToday } from '../hooks'
 import { useLayer } from '../layers'
 import { useCalendarData, useTaskData, type TaskData } from '../data'
+import { useTasksSettled } from '../useTasksSettled'
 import {
   cssColor, makeGuard, addDays, dayKey, daysLate, isOverdue, slippedFrom, textDir, ymd,
 } from '../util'
@@ -338,7 +339,7 @@ export function HomeView({ rev, onExpire, layout, onLayoutChange,
       links={links} bookings={bookings} schedFailed={schedFailed}
       colorOf={colorOf} eventColor={eventColor}
       onExpire={onExpire} loaded={loaded} create={create}
-      plan={planForToday} onPlan={setPlan} toggleTask={toggle} tasksLoaded={loaded}
+      plan={planForToday} onPlan={setPlan} toggleTask={toggle}
       staleOverdueDays={staleOverdueDays} rev={rev} mailRev={mailRev}
       sharesRev={sharesRev} onOpenSuggested={onOpenSuggested}
       onOpenSettings={onOpenSettings} />
@@ -453,7 +454,7 @@ export function HomeView({ rev, onExpire, layout, onLayoutChange,
 
 function ModuleBody({ kind, tasks, lists, days, byDay, calErrors, taskErrors, failedLists,
   reloadTasks, links, bookings, schedFailed, colorOf, eventColor, onExpire, loaded, create,
-  plan, onPlan, toggleTask, tasksLoaded, staleOverdueDays = STALE_OVERDUE_DAYS, rev,
+  plan, onPlan, toggleTask, staleOverdueDays = STALE_OVERDUE_DAYS, rev,
   mailRev, sharesRev, onOpenSuggested, onOpenSettings }: {
   kind: ModuleKind
   tasks: Task[]
@@ -480,7 +481,6 @@ function ModuleBody({ kind, tasks, lists, days, byDay, calErrors, taskErrors, fa
   plan: DayPlan | null
   onPlan: (next: DayPlan | null | ((p: DayPlan | null) => DayPlan | null)) => void
   toggleTask: TaskData['toggle']
-  tasksLoaded: boolean
   /** Days past a deadline before the Today tab asks about a task rather than
    *  offering it. Read here only to COUNT them — this module lists everything
    *  either way. Defaulted so a module rendered without it still draws. */
@@ -569,7 +569,7 @@ function ModuleBody({ kind, tasks, lists, days, byDay, calErrors, taskErrors, fa
         partial={partial} />
     }
     case 'day_plan':
-      return <DayPlanList plan={plan} tasks={tasks} tasksLoaded={tasksLoaded}
+      return <DayPlanList plan={plan} tasks={tasks}
         failedLists={failedLists} partial={partial}
         colorOf={colorOf} onExpire={onExpire} onPlan={onPlan} toggleTask={toggleTask} />
     case 'mini_calendar':
@@ -1056,11 +1056,10 @@ function TaskList({ items, colorOf, empty, overdue, done, loaded, partial, note 
  * task row reads its doneness off the task NOW rather than off a completion
  * stamp that has to fall on the right day.
  */
-function DayPlanList({ plan, tasks, tasksLoaded, failedLists, partial, colorOf, onExpire, onPlan,
+function DayPlanList({ plan, tasks, failedLists, partial, colorOf, onExpire, onPlan,
   toggleTask }: {
   plan: DayPlan | null
   tasks: Task[]
-  tasksLoaded: boolean
   /** Ids of the lists whose fetch failed: a task row from one is unknown, not
    *  gone — the same distinction `focus.ts` draws for the Focus queue. */
   failedLists: string[]
@@ -1078,6 +1077,9 @@ function DayPlanList({ plan, tasks, tasksLoaded, failedLists, partial, colorOf, 
     return (e: DayEntry) => (e.kind === 'task' && e.list && e.uid
       ? by.get(`${e.list}\u0000${e.uid}`) : undefined)
   }, [tasks])
+  // The Today tab's own gate, so a task this tab has not fetched yet is asked
+  // about once more before either surface calls it gone.
+  const settled = useTasksSettled(plan?.entries ?? null)
 
   /** Tick a row whose doneness lives ON THE ENTRY: a note, or a habit
    *  occurrence. A task row never reaches this — the task's own state is the
@@ -1120,7 +1122,7 @@ function DayPlanList({ plan, tasks, tasksLoaded, failedLists, partial, colorOf, 
         // Its title says that instead, and its tick is disabled for the same
         // reason an orphan's is: there is no task here to write to.
         const unavailable = e.kind === 'task' && !task && failedLists.includes(e.list ?? '')
-        const title = unavailable ? tr('today.taskUnavailable') : entryTitle(e, task, tasksLoaded, tr)
+        const title = unavailable ? tr('today.taskUnavailable') : entryTitle(e, task, settled(e), tr)
         // A task entry whose task is gone can still be read, but not ticked:
         // there is nothing left to tick. Disabled rather than absent, so the
         // row keeps the column every other row has.

@@ -29,11 +29,13 @@ const MENU = `<div class="today-menu"><button type="button" class="today-menu-it
   <button type="button" class="today-menu-item">Shut down</button>
   <button type="button" class="today-menu-item">Habits</button></div>`
 
-/** Today's pane: the head with the date and the drawing, the focus card, the
- *  Today line, the list (and the calendar section under it, or beside it in
- *  two columns), and the composer. */
+/** Today's pane, inside the wrapper TodayView always draws around it: the head
+ *  with the date and the drawing, the focus card, the Today line, the list (and
+ *  the calendar section under it, or beside it in two columns, which is the
+ *  owner's "centred"), and the composer. */
 const pane = ({ rows = 18, open = false, menu = false, two = false } = {}) => `
-  <div class="content today-pane"${two ? ' data-cols="two"' : ''}>
+  <div class="work today-work">
+  <div class="content today-pane"${two ? ' data-cols="two" data-wide="centred"' : ''}>
     <div class="content-head today-head fn-head">
       <div class="fn-date">
         <span class="fn-weekday">Sunday</span><span class="fn-day">Nov 22</span>
@@ -56,6 +58,7 @@ const pane = ({ rows = 18, open = false, menu = false, two = false } = {}) => `
     </div>${two ? `<aside class="today-side">${AGENDA}</aside>` : ''}</div></div>
     <div class="composer-foot"${open ? ' data-open=""' : ''}><form class="quickadd today-add">
       <input class="input" placeholder="Add to today" /><button type="button" class="btn">Add</button></form></div>
+  </div>
   </div>`
 
 /** The phone frame: the view's column, then the tab bar under it. */

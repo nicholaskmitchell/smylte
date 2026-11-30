@@ -820,6 +820,11 @@ class SettingsPatch(BaseModel):
     # accepted here before the client sends it, for the reason `tab_order`
     # gives above: an unknown value is a 422 that loses the whole PUT.
     layout: Literal["sidebar", "classic"] | None = None
+    # How Today uses a wide window under the sidebar layout: "split" puts the
+    # day and the calendar side by side, "centred" keeps the day and its
+    # calendar as two columns, centred in the window.
+    # Absent means split. A Literal for the reason `layout` gives above.
+    today_wide: Literal["split", "centred"] | None = None
     # One flag for whichever sidebar the layout draws: the lists or calendars
     # rail under Classic, the whole app sidebar under the sidebar layout.
     sidebar_collapsed: bool | None = None

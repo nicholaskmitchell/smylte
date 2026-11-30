@@ -545,6 +545,23 @@ describe('<CalendarView> tasks', () => {
     expect(m.patchTask).not.toHaveBeenCalled()
   })
 
+  it('sends only the reminder from the calendar\'s editor when nothing else changed', async () => {
+    // An empty PATCH would PUT the task back unchanged: the reminder has its own write.
+    m.tasks.mockResolvedValue([tsk()])
+    m.setTaskReminder.mockResolvedValue(tsk({ notify_minutes_before: 30 }))
+    const user = setup([], { taskLists: ['tl1'] })
+    await waitFor(() => expect(chips()).toHaveLength(1))
+
+    await user.click(document.querySelector('.cal-task') as HTMLElement)
+    const modal = await screen.findByRole('dialog', { name: 'Task' })
+    await user.selectOptions(
+      within(modal).getByLabelText('How long before this to send a reminder'), '30')
+    await user.click(within(modal).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(m.setTaskReminder).toHaveBeenCalledWith('tl1', 't1', 30))
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(m.patchTask).not.toHaveBeenCalled()
+  })
+
   it('counts tasks and events together in "+N more"', async () => {
     // The cap is over both kinds, so the remainder it reports is the real one.
     const evs = Array.from({ length: 3 }, (_, i) =>

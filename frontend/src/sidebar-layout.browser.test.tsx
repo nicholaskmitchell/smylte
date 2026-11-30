@@ -262,8 +262,11 @@ describe('at a short window', () => {
 describe('Today', () => {
   // The header in its real shape: title, nav, figures, spacer, then the
   // actions group, with the ··· menu a child of that group.
+  // Inside the wrapper TodayView always draws around the pane; two columns is
+  // the owner's "centred".
   const pane = (cols: 'one' | 'two') => `
-    <div class="content today-pane"${cols === 'two' ? ' data-cols="two"' : ''}>
+    <div class="work today-work">
+    <div class="content today-pane"${cols === 'two' ? ' data-cols="two" data-wide="centred"' : ''}>
       <div class="content-head today-head">
         <span class="content-title">Today</span>
         <div class="today-nav"><button class="icon-btn">‹</button><button class="icon-btn">›</button></div>
@@ -276,6 +279,7 @@ describe('Today', () => {
         </div>
       </div>
       <div class="scroll"></div>
+    </div>
     </div>`
 
   it.each([[1280, 'one'], [1440, 'one'], [1920, 'one'], [1920, 'two']] as const)(
@@ -294,7 +298,8 @@ describe('Today', () => {
   // the measure missed: on a wide window they ran to the window's edge while the
   // header and the rows stopped at it.
   const notes = (cols: 'one' | 'two') => `
-    <div class="content today-pane"${cols === 'two' ? ' data-cols="two"' : ''}>
+    <div class="work today-work">
+    <div class="content today-pane"${cols === 'two' ? ' data-cols="two" data-wide="centred"' : ''}>
       <div class="content-head today-head fn-head">
         <div class="fn-date"><span class="fn-weekday">Friday</span><span class="fn-day">September 25</span></div>
         <div class="fn-drawing"></div>
@@ -310,6 +315,7 @@ describe('Today', () => {
       <div class="scroll"><div class="today-cols"><div class="today-main">
         <ul class="today-list"><li class="today-row"><span class="today-title">Write the report</span></li></ul>
       </div></div></div>
+    </div>
     </div>`
   const contentRight = (el: Element) => box(el).right - parseFloat(getComputedStyle(el).paddingRight)
 

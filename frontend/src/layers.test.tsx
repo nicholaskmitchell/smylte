@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { SHIELD_MS } from './components/DiscardPrompt'
 import { useEscape } from './hooks'
 import {
-  backTopLayer, layerDepth, onLayerDepth, PendingWrite, UnsentInput, useDiscardAsk, useLayer,
+  askDiscard, backTopLayer, layerDepth, onLayerDepth, PendingWrite, UnsentInput, useDiscardAsk, useLayer,
   usePending, usePendingCount, useUnsent, useUnsentCount,
 } from './layers'
 import { pressBack, withPrompt } from './test/back'
@@ -703,5 +703,90 @@ describe('DiscardPrompt: the shield', () => {
     expect(el).toHaveAttribute('aria-hidden', 'true')
     act(() => { vi.advanceTimersByTime(SHIELD_MS) })
     expect(shield()).toBeNull()
+  })
+})
+
+describe('askDiscard', () => {
+  it('shows the question, and Discard calls back and closes it', () => {
+    const discard = vi.fn()
+    const keep = vi.fn()
+    render(withPrompt(<div />))
+    act(() => { askDiscard({ discard, keep }) })
+    expect(screen.getByRole('alertdialog', { name: 'Discard changes?' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(discard).toHaveBeenCalledTimes(1)
+    expect(keep).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('calls back on Keep editing and closes it', () => {
+    const discard = vi.fn()
+    const keep = vi.fn()
+    render(withPrompt(<div />))
+    act(() => { askDiscard({ discard, keep }) })
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(keep).toHaveBeenCalledTimes(1)
+    expect(discard).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('does nothing while a question is already showing', () => {
+    const first = { discard: vi.fn(), keep: vi.fn() }
+    const second = { discard: vi.fn(), keep: vi.fn() }
+    render(withPrompt(<div />))
+    act(() => { askDiscard(first) })
+    let cancel2 = () => {}
+    act(() => { cancel2 = askDiscard(second) })
+    // The no-op's cancel must not withdraw the first question.
+    act(() => { cancel2() })
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(first.discard).toHaveBeenCalledTimes(1)
+    expect(second.discard).not.toHaveBeenCalled()
+  })
+
+  it('is withdrawn by its cancel, and only while it is the current one', () => {
+    const a = { discard: vi.fn(), keep: vi.fn() }
+    render(withPrompt(<div />))
+    let cancel = () => {}
+    act(() => { cancel = askDiscard(a) })
+    act(() => { cancel() })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    // A stale cancel leaves a later question alone.
+    const b = { discard: vi.fn(), keep: vi.fn() }
+    act(() => { askDiscard(b) })
+    act(() => { cancel() })
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(b.keep).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes with the layer it is tied to when that layer unmounts', () => {
+    const ids: number[] = []
+    function Tied() {
+      ids.push(useLayer(() => {}))
+      return null
+    }
+    const tied = render(<Tied />)
+    render(withPrompt(<div />))
+    expect(ids[ids.length - 1]).toBeGreaterThan(0)
+    act(() => { askDiscard({ discard: vi.fn(), keep: vi.fn() }, ids[ids.length - 1]) })
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    tied.unmount()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('useLayer returns 0 while a flag-opened layer is closed', () => {
+    const seen: number[] = []
+    function Flag({ open }: { open: boolean }) {
+      seen.push(useLayer(() => {}, { open }))
+      return null
+    }
+    const { rerender } = render(<Flag open={false} />)
+    rerender(<Flag open />)
+    rerender(<Flag open={false} />)
+    expect(seen[0]).toBe(0)
+    expect(seen.some((n) => n > 0)).toBe(true)
+    expect(seen[seen.length - 1]).toBe(0)
   })
 })

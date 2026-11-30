@@ -35,6 +35,13 @@ import { makeGuard, wouldRemember } from './util'
 /** The shape a bare client_id has, matching the backend's `_CLIENT_ID_RE`. */
 const LEGACY_PARENT = /^[0-9a-f]{16,64}$/
 
+/** What a `refreshTasks` request learned. `listsOk` is false only when it asked
+ *  for the lists and that read failed (it rejected, or answered with something
+ *  that is not a list), so the fan-out that answered ran over the lists already
+ *  held. `aborted`: the provider was turned off or went away first (a sign-out),
+ *  and nothing answered at all. */
+export type TasksRefresh = { listsOk: boolean; aborted?: boolean }
+
 export interface TaskData {
   /** In the order the sidebar shows them — group by group, then ungrouped.
    *  This is what every list picker should render: the dropdowns used to show
@@ -80,8 +87,9 @@ export interface TaskData {
   /** "Notify me N minutes before this is due", or -1 to clear it. Its own call
    *  rather than a field on saveDetail: the reminder is app-only, and sending
    *  it through PATCH would PUT the VTODO back and move its etag, making every
-   *  other CalDAV client re-fetch a resource that did not change. */
-  setReminder: (t: Task, minutes: number) => Promise<void>
+   *  other CalDAV client re-fetch a resource that did not change. Resolves
+   *  whether the write succeeded, so an editor that waits for it can tell. */
+  setReminder: (t: Task, minutes: number) => Promise<boolean>
   /** Set the task aside without finishing or abandoning it, or bring it back.
    *  Its own call for the same reason `setReminder` is: parked is app-only, and
    *  routing it through PATCH would PUT the VTODO back and move its etag, so
@@ -148,6 +156,12 @@ export interface TaskData {
    *  only moves when the SERVER publishes a change — so on an idle account a
    *  failed fetch had no way back short of reloading the page. */
   reloadTasks: () => void
+  /** Fetch the tasks again, and resolve once a fan-out that STARTED after this call has finished,
+   *  whatever its outcome. With `lists: true` the lists are re-read first, and the fan-out that
+   *  resolves this is one over those fresh lists; when that read failed, it is one over the
+   *  lists already held, and this resolves with `listsOk: false`. A request the provider could
+   *  not run (turned off, or gone) resolves with `aborted`. Never rejects. */
+  refreshTasks: (opts?: { lists?: boolean }) => Promise<TasksRefresh>
 }
 
 export interface CalendarData {
@@ -233,19 +247,85 @@ function TaskProvider({ rev, guard, enabled, taskGroups, onExpire, children }: {
   const [listsOk, setListsOk] = useState(false)
   const [loaded, setLoaded] = useState(false)
 
+  // `refreshTasks`'s bookkeeping. Every run of the lists effect and of the task
+  // fan-out takes the next number in its own sequence, and a request remembers
+  // the newest number at the moment it was made: what it waits for is a run
+  // numbered PAST that, because only a run that started after the request can
+  // answer it. Counting finishes instead let a fan-out that was already in
+  // flight — and then thrown away — end a wait it could say nothing about.
+  const listsSeq = useRef(0)
+  const fanoutSeq = useRef(0)
+  // The newest lists read whose answer was committed. Reads overlap (a `rev` and
+  // a requested re-read), and an older one landing last must not put back the
+  // lists a newer one replaced.
+  const listsCommitted = useRef(0)
+  const listWaiters = useRef<Array<{ after: number; resolve: (r: TasksRefresh) => void }>>([])
+  // `listsOk` is the lists read a request was moved on from, or true for one
+  // that asked only for the tasks.
+  const fanoutWaiters = useRef<Array<{
+    after: number; resolve: (r: TasksRefresh) => void; listsOk: boolean
+  }>>([])
+  const [listsNonce, setListsNonce] = useState(0)
+  // The retry's own signal. `rev` cannot serve: it moves only when the server
+  // publishes a change, so on an idle account a failed fan-out had nothing to
+  // re-issue it.
+  const [taskNonce, setTaskNonce] = useState(0)
+  /** Resolve every request waiting on a fan-out numbered before `seq`. */
+  const answerFanout = (seq: number) => {
+    const done = fanoutWaiters.current.filter((w) => w.after < seq)
+    fanoutWaiters.current = fanoutWaiters.current.filter((w) => w.after >= seq)
+    for (const w of done) w.resolve({ listsOk: w.listsOk })
+  }
+
   useEffect(() => {
     if (!enabled) return
+    const seq = ++listsSeq.current
+    let ok = false
     guard(async () => {
       const ls = await api.lists()
       // A malformed body must not become the state every render maps over —
       // `guard` only shields us from a rejection, not from a 200 with junk in it.
-      if (Array.isArray(ls)) {
-        setLists(ls)
-        setListsOk(true)
+      if (!Array.isArray(ls)) return
+      ok = true
+      // Older than the lists already committed: dropped. Its waiters still move
+      // on below, to a fan-out over the newer lists.
+      if (seq < listsCommitted.current) return
+      listsCommitted.current = seq
+      setLists(ls)
+      setListsOk(true)
+    }).finally(() => {
+      // Only ever set true, so an older read cannot move it back; a failed read
+      // finishes the attempt too, which is what the task fetch waits for.
+      setListsLoaded(true)
+      // A request that asked for the lists moves on to a fan-out over them,
+      // which is always issued — even when the lists came back the same, and
+      // even when the read failed, over the lists already held — so the wait
+      // always has a fan-out to end it.
+      const asked = listWaiters.current.filter((w) => w.after < seq)
+      if (!asked.length) return
+      listWaiters.current = listWaiters.current.filter((w) => w.after >= seq)
+      for (const w of asked) {
+        fanoutWaiters.current.push({ after: fanoutSeq.current, resolve: w.resolve, listsOk: ok })
       }
-    }).finally(() => setListsLoaded(true))
+      setTaskNonce((n) => n + 1)
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rev, enabled])
+  }, [rev, enabled, listsNonce])
+
+  // Nothing will run for a request while the provider is off or gone, and a
+  // request never hangs: answer them all, as aborted, which is no answer about
+  // the tasks.
+  useEffect(() => {
+    const flush = () => {
+      for (const w of [...listWaiters.current, ...fanoutWaiters.current]) {
+        w.resolve({ listsOk: false, aborted: true })
+      }
+      listWaiters.current = []
+      fanoutWaiters.current = []
+    }
+    if (!enabled) flush()
+    return flush
+  }, [enabled])
 
   // In-flight task fetches carry a token: a response commits only while its
   // token is still the newest and the view it was issued for (`loadKey`) is
@@ -275,11 +355,16 @@ function TaskProvider({ rev, guard, enabled, taskGroups, onExpire, children }: {
   // and consumers put them in effect dependency lists.
   const listErrorNames = useMemo(() => listErrors.map((l) => l.name), [listErrors])
   const listErrorIds = useMemo(() => listErrors.map((l) => l.id), [listErrors])
-  // The retry's own signal. `rev` cannot serve: it moves only when the server
-  // publishes a change, so on an idle account a failed fan-out had nothing to
-  // re-issue it.
-  const [taskNonce, setTaskNonce] = useState(0)
   const reloadTasks = useCallback(() => setTaskNonce((n) => n + 1), [])
+  const refreshTasks = useCallback((opts?: { lists?: boolean }) => new Promise<TasksRefresh>((resolve) => {
+    if (opts?.lists) {
+      listWaiters.current.push({ after: listsSeq.current, resolve })
+      setListsNonce((n) => n + 1)
+    } else {
+      fanoutWaiters.current.push({ after: fanoutSeq.current, resolve, listsOk: true })
+      setTaskNonce((n) => n + 1)
+    }
+  }), [])
 
   // The three facts that decide whether a discarded fan-out has to be
   // re-issued by hand. A fan-out is dropped whenever a write invalidates it;
@@ -329,14 +414,17 @@ function TaskProvider({ rev, guard, enabled, taskGroups, onExpire, children }: {
   // so the extra hop costs nothing on screen.
   useEffect(() => {
     if (!enabled || !listsLoaded) return
+    const seq = ++fanoutSeq.current
     if (lists.length === 0) {
       setTasks([])
       setListErrors([])
       setLoaded(true)
+      answerFanout(seq)
       return
     }
     const token = ++fetchToken.current
     const key = loadKey
+    let expired = false
     guard(async () => {
       // `allSettled`, not `all`, exactly as the calendar window below does and
       // for the same reason its comment gives. One list answering 500 — one
@@ -357,7 +445,10 @@ function TaskProvider({ rev, guard, enabled, taskGroups, onExpire, children }: {
       // whole account as a set of broken lists.
       const auth = per.find((r) => r.status === 'rejected'
         && (r as PromiseRejectedResult).reason instanceof AuthError)
-      if (auth) throw (auth as PromiseRejectedResult).reason
+      if (auth) {
+        expired = true
+        throw (auth as PromiseRejectedResult).reason
+      }
       if (token !== fetchToken.current || key !== keyRef.current) {
         // Superseded by a write. The write's own SSE `rev` bump re-issues this
         // once the server has published the change — but a write that FAILS
@@ -380,7 +471,15 @@ function TaskProvider({ rev, guard, enabled, taskGroups, onExpire, children }: {
       // and says so through `taskListErrors`.
       if (failed.length < lists.length) setTasks(ts)
       setListErrors(failed)
-    }).finally(() => setLoaded(true))
+    }).finally(() => {
+      setLoaded(true)
+      // A fan-out a NEWER one has replaced answers nothing: the newer one will.
+      // One dropped for a write with nothing newer started does answer, or a
+      // row waiting on it would stay blank for good. One the session expired
+      // under answers nothing either: it read no tasks, and the sign-out that
+      // follows answers its waiters as aborted.
+      if (seq === fanoutSeq.current && !expired) answerFanout(seq)
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadKey, rev, enabled, listsLoaded, taskNonce])
 
@@ -753,8 +852,16 @@ function TaskProvider({ rev, guard, enabled, taskGroups, onExpire, children }: {
     invalidateFetches()
     patchLocal(t, opt)
     const dto = await write(() => api.patchTask(t.list, t.uid, patch), t)
-    settle(dto, t)
-    return dto !== undefined
+    if (dto !== undefined) {
+      settle(dto, t)
+      return true
+    }
+    // A failure puts back only what the paint above wrote. A reminder write
+    // sent beside this PATCH may have landed meanwhile, and the whole row from
+    // before the save would undo it on screen while the server keeps it.
+    patchLocal(t, Object.fromEntries((Object.keys(opt) as (keyof Task)[])
+      .map((k) => [k, t[k]])) as Partial<Task>)
+    return false
   }
 
   const park = async (t: Task, parked: boolean) => {
@@ -862,7 +969,19 @@ function TaskProvider({ rev, guard, enabled, taskGroups, onExpire, children }: {
     // the clear sentinel on the wire and `null` is what the DTO carries for it.
     patchLocal(t, { notify_minutes_before: minutes < 0 ? null : minutes })
     invalidateFetches()
-    settle(await write(() => api.setTaskReminder(t.list, t.uid, minutes), t), t)
+    const dto = await write(() => api.setTaskReminder(t.list, t.uid, minutes), t)
+    if (dto) {
+      // Only the reminder from the answer: the rest of it is the row as the
+      // server had it when this write ran, which may be before a PATCH sent
+      // beside it, and the whole of it would undo that edit on screen.
+      patchLocal(t, { notify_minutes_before: dto.notify_minutes_before })
+      return true
+    }
+    // A failure puts back only the reminder. The editor's Save sends its PATCH
+    // beside this write, and the whole row from before the save would undo, on
+    // screen, an edit the server has taken.
+    patchLocal(t, { notify_minutes_before: t.notify_minutes_before })
+    return false
   }
 
   // Repair, once per row, the subtasks written before `uidFor` existed: their
@@ -981,7 +1100,7 @@ function TaskProvider({ rev, guard, enabled, taskGroups, onExpire, children }: {
     lists: ordered, serverOrderedLists: lists, tasks, listsLoaded, listsOk, loaded, setLists,
     create, createMany, addSub, toggle, remove, saveDetail, setReminder, park,
     forgetOriginalDue, setDeadlineMoved, moveTask, onTasksMoved, reorder,
-    taskListErrors: listErrorNames, taskListsFailed: listErrorIds, reloadTasks,
+    taskListErrors: listErrorNames, taskListsFailed: listErrorIds, reloadTasks, refreshTasks,
   }
   return <TaskCtx.Provider value={value}>{children}</TaskCtx.Provider>
 }

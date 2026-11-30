@@ -1,6 +1,7 @@
 // "Discard changes?", for whichever layer Back asked about (layers.ts). Mounted
-// once, by App. Only the Android client's Back opens it: Escape, ✕ and the scrim
-// close an editor exactly as they always have.
+// once, by App. The Android client's Back opens it, and so does a desktop entry
+// that would throw input away without closing anything (switching tasks in the
+// Tasks split): Escape, ✕ and the scrim close an editor exactly as they always have.
 
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useEscape } from '../hooks'

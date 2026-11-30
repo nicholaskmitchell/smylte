@@ -224,7 +224,10 @@ describe('2026-09-03 — the SSE stream reconnecting', () => {
   //    missed overnight is written back over whole on the next gesture ─────
   it('re-reads settings as well as data on a reconnect', async () => {
     let handler: ((type: string) => void) | null = null
-    vi.mocked(subscribe).mockImplementation((fn) => { handler = fn; return () => {} })
+    vi.mocked(subscribe).mockImplementation((fn) => {
+      handler = fn
+      return Object.assign(() => {}, { kick: () => {} })
+    })
     render(<App />)
     await screen.findByRole('button', { name: 'Tasks' })
     await waitFor(() => expect(m.getSettings).toHaveBeenCalledTimes(1))

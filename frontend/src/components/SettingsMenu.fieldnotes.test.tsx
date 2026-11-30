@@ -146,6 +146,16 @@ describe('<SettingsMenu> under Field notes', () => {
     expect(within(p).getByRole('button', { name: 'Customize appearance' })).toBeInTheDocument()
   })
 
+  it('keeps the Today row on Appearance and removes its hint', async () => {
+    show({ todayWide: 'split', onToggleTodayWide: vi.fn() })
+    await userEvent.click(nav('Appearance'))
+    const p = panel()
+    // The row is there, so the absence below is the hint's and not the row's.
+    expect(within(p).getByRole('button', { name: /the row's button name/ })).toBeInTheDocument()
+    expect(within(p).queryByText(/hint saying what split and centred do/)).not.toBeInTheDocument()
+    expect(p.textContent).not.toMatch(/Default:/)
+  })
+
   it('removes the hints from Calendar and Tasks, and keeps the note that syncs', async () => {
     show()
     await userEvent.click(nav('Calendar'))

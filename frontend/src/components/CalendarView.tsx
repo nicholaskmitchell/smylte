@@ -1074,8 +1074,13 @@ export function CalendarView({ onExpire, sideCollapsed, onToggleSide,
         <TaskModal task={taskDetail} lists={taskLists} defaultList={taskDetail.list}
           onClose={() => setTaskDetail(null)}
           onCreate={() => {}} onMultiple={() => {}}
-          // A new list is a move after the edit, as in the Tasks pane.
+          // A new list is a move after the edit, as in the Tasks pane. A
+          // reminder-only edit sends no PATCH: the reminder has its own write.
           onSave={(patch, moveTo) => {
+            if (Object.keys(patch).length === 0 && !moveTo) {
+              setTaskDetail(null)
+              return
+            }
             void (async () => {
               if (!moveTo || Object.keys(patch).length > 0) {
                 if (!(await saveDetail(taskDetail, patch)) || !moveTo) return

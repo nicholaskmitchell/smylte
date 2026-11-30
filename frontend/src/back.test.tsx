@@ -10,7 +10,7 @@ import { AppearancePanel } from './components/AppearancePanel'
 import { DayPopover } from './components/DayPopover'
 import { TaskModal } from './components/TaskModal'
 import { startAndroidHost } from './android'
-import { withPrompt } from './test/back'
+import { pressBack, withPrompt } from './test/back'
 import type { Appearance, CustomTheme } from './appearance'
 import type { List, Task } from './api'
 
@@ -88,6 +88,16 @@ describe('Back in the task form', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('asks about a tag still being typed, which the blur commits', async () => {
+    const { onClose } = taskModal(task())
+    const tags = screen.getByRole('textbox', { name: 'Tags' })
+    await userEvent.type(tags, 'foo')
+    expect(document.activeElement).toBe(tags)
+    pressBack()
+    expect(prompt()).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('asks when creating with a title handed over, and closes when creating blank', () => {

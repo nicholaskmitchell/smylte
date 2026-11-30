@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  api, AuthError, HttpError, subscribe,
+  api, AuthError, HttpError, subscribe, type Subscription,
   type DashboardModule, type DisplayMode, type Settings, type TaskGroup, type TasksViewMode,
 } from './api'
 import { setErrorNotifier } from './util'
@@ -16,8 +16,9 @@ import {
 } from './calendar'
 import { sanitizeLayout } from './dashboard'
 import {
-  DEFAULT_LAYOUT, cacheLayout, cacheSidebarCollapsed, isLayout, nextLayout,
-  readCachedLayout, readCachedSidebarCollapsed, type Layout,
+  DEFAULT_LAYOUT, DEFAULT_TODAY_WIDE, cacheLayout, cacheSidebarCollapsed, cacheTodayWide,
+  isLayout, isTodayWide, nextLayout, nextTodayWide, readCachedLayout,
+  readCachedSidebarCollapsed, readCachedTodayWide, type Layout, type TodayWide,
 } from './layout'
 import { ShellProvider } from './shell'
 import { AddActionProvider, useAddRegistry } from './addaction'
@@ -78,6 +79,16 @@ const isFocusPath = (path: string) => path.replace(/\/+$/, '') === '/focus'
 // socket neither resolves nor rejects, and this one call decides whether the app
 // renders at all.
 const BOOT_TIMEOUT_MS = 15_000
+
+// How long the page must have been hidden before showing it again re-reads the
+// account. A short alt-tab costs nothing; a lid closed over lunch does not.
+const RESYNC_AFTER_HIDDEN_MS = 30_000
+
+// The wake detector's tick, and the gap between two ticks that means the
+// machine slept: timers do not run while it is suspended, so the first tick
+// after it wakes finds the clock far ahead of the last one.
+const WAKE_TICK_MS = 15_000
+const WAKE_GAP_MS = 60_000
 
 export function App() {
   const [auth, setAuth] = useState<Auth>('loading')
@@ -159,6 +170,9 @@ export function App() {
   // a stronger reason: the frame decides which tree mounts, so a first paint in
   // the wrong one would rebuild the whole screen when the settings read lands.
   const [layout, setLayout] = useState<Layout>(() => readCachedLayout() ?? DEFAULT_LAYOUT)
+  // How Today uses a wide window (see layout.ts); cached for the same reason.
+  const [todayWide, setTodayWide] = useState<TodayWide>(
+    () => readCachedTodayWide() ?? DEFAULT_TODAY_WIDE)
   // The app sidebar's collections slot, which Tasks and Calendar portal their
   // lists and calendars into (see shell.tsx). State rather than a ref, because
   // the views have to re-render once it exists, and a ref landing does not
@@ -627,6 +641,14 @@ export function App() {
           setSideCollapsed(folded)
           cacheSidebarCollapsed(folded)
         }
+        // Absent is a real answer here too (the split), so it is applied on
+        // every read rather than latched like `layout`: the toggle is
+        // `nextTodayWide(current)`, which is why the key is in MERGED_SETTINGS.
+        if (keep('today_wide')) {
+          const w = isTodayWide(s.today_wide) ? s.today_wide : DEFAULT_TODAY_WIDE
+          cacheTodayWide(w)
+          setTodayWide(w)
+        }
         if (keep('hidden_calendars') && Array.isArray(s.hidden_calendars)) {
           setHiddenCals(s.hidden_calendars.filter((x) => typeof x === 'string'))
         }
@@ -855,7 +877,7 @@ export function App() {
     'hidden_calendars', 'archived_calendars', 'hidden_lists', 'task_groups',
     'collapsed_groups', 'collapsed_tasks', 'dashboard', 'calendar_task_lists',
     'tab_order', 'session_ttl_s', 'home_timezone', 'appearance',
-    'sidebar_collapsed', 'show_completed_tasks', 'auto_close_parents',
+    'sidebar_collapsed', 'today_wide', 'show_completed_tasks', 'auto_close_parents',
     'calendar_show_done_tasks', 'plan_on_due_today',
     'calendar_fit', 'time_format', 'language',
     // The trigger map is READ-MODIFY-WRITE — one toggle rebuilds the whole
@@ -1079,6 +1101,16 @@ export function App() {
     setSettingsAt('appearance')
     saveSettings({ layout: next })
   }, [layout])
+
+  // Two arrangements, so the row cycles like the layout. Unlike the layout it
+  // IS in MERGED_SETTINGS: it cycles over state the settings read populates,
+  // so a failed read must not let one press write the opposite of a lie.
+  const toggleTodayWide = useCallback(() => {
+    const next = nextTodayWide(todayWide)
+    setTodayWide(next)
+    cacheTodayWide(next)
+    saveSettings({ today_wide: next })
+  }, [todayWide])
 
   // Per-calendar visibility follows the account like the other prefs above.
   const changeHiddenCals = useCallback((next: string[]) => {
@@ -1324,9 +1356,18 @@ export function App() {
   // reconnect loop probes over HTTP and reports back through this.
   const onExpire = useCallback(() => setAuth('out'), [])
 
+  // The one debounce in front of `rev`, shared by the SSE handler and the wake
+  // listeners below, so an event and a wake arriving together are one refetch.
+  const resyncTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const resync = useCallback(() => {
+    clearTimeout(resyncTimer.current)
+    resyncTimer.current = setTimeout(() => setRev((r) => r + 1), 250)
+  }, [])
+  // The live stream, while there is one, so a wake can reopen it.
+  const live = useRef<Subscription | null>(null)
+
   useEffect(() => {
     if (auth !== 'in') return
-    let timer: ReturnType<typeof setTimeout> | undefined
     let settingsTimer: ReturnType<typeof setTimeout> | undefined
     let settingsWaits = 0
     // Hoisted out of the `settings_updated` branch because 'reconnect' needs it
@@ -1415,15 +1456,76 @@ export function App() {
         setSharesRev((r) => r + 1)
         return
       }
-      clearTimeout(timer)
-      timer = setTimeout(() => setRev((r) => r + 1), 250)
+      resync()
     }, onExpire)
+    live.current = unsubscribe
     return () => {
-      clearTimeout(timer)
+      live.current = null
+      clearTimeout(resyncTimer.current)
       clearTimeout(settingsTimer)
       unsubscribe()
     }
-  }, [auth, onExpire])
+  }, [auth, onExpire, resync])
+
+  // Reopen the live stream when the app comes back. After the machine sleeps
+  // the EventSource can be half-open: the connection is dead but its readyState
+  // is still OPEN, and a half-open EventSource never fires `onerror`, so it
+  // never reports a drop, the events published while asleep are lost — settings
+  // from another device among them — and the 'reconnect' resync above never
+  // runs. Today then names tasks this tab never fetched. `kick()` closes it and
+  // opens a new one as a drop, and that stream's 'reconnect' re-reads the
+  // settings and bumps `rev`. A bare `resync()` is only the fallback for when no
+  // stream is live.
+  //
+  // Not on every `visibilitychange`, which fires constantly in ordinary use:
+  // only after the page was hidden for a while, when the network returns, when
+  // the page is restored from the back-forward cache — and when the wake
+  // detector below sees the machine slept. That last one is the path the
+  // desktop clients rely on: their hosts (WebView2, WebKitGTK) report nothing
+  // to the page around sleep, a window left in front through a lid close never
+  // goes hidden, and `online` does not fire when the network did not change.
+  useEffect(() => {
+    if (auth !== 'in') return
+    const wake = () => {
+      const sub = live.current
+      if (sub?.kick) sub.kick()
+      else resync()
+    }
+    let hiddenAt: number | null = null
+    let last = Date.now()
+    const onVisibility = () => {
+      last = Date.now()
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now()
+        return
+      }
+      if (document.visibilityState !== 'visible' || hiddenAt === null) return
+      const away = Date.now() - hiddenAt
+      hiddenAt = null
+      if (away >= RESYNC_AFTER_HIDDEN_MS) wake()
+    }
+    // The wake detector, which needs nothing from the host. A hidden tab is
+    // skipped rather than given a wider gap, because browsers throttle its
+    // timers to about once a minute and that would read as sleep — and coming
+    // back from hidden is the visibility path's job anyway. `last` is reset on
+    // every visibility change, so the time spent hidden is never a gap either.
+    const tick = setInterval(() => {
+      const now = Date.now()
+      const gap = now - last
+      last = now
+      if (document.visibilityState === 'visible' && gap > WAKE_GAP_MS) wake()
+    }, WAKE_TICK_MS)
+    const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) wake() }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('online', wake)
+    window.addEventListener('pageshow', onPageShow)
+    return () => {
+      clearInterval(tick)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('online', wake)
+      window.removeEventListener('pageshow', onPageShow)
+    }
+  }, [auth, resync])
 
   // Dismiss the settings menu on an outside click (like Søren's). Escape is
   // SettingsMenu's own: it has a drill-down to unwind — the archived-calendar
@@ -1487,12 +1589,14 @@ export function App() {
   // What the views are told about the frame (see shell.tsx). The collapse flag
   // is the one the per-view sidebars read under Classic: one "sidebar is
   // folded" preference, whichever sidebar the layout draws.
-  const shell = useMemo(() => ({ layout, navSlot, navCollapsed: sideCollapsed }),
-    [layout, navSlot, sideCollapsed])
+  const shell = useMemo(
+    () => ({ layout, navSlot, navCollapsed: sideCollapsed, todayWide }),
+    [layout, navSlot, sideCollapsed, todayWide])
 
   const settingsMenu = settingsOpen && (
     <SettingsMenu key={settingsKey} panelRef={settingsRef} initialSection={settingsAt}
       layout={layout} onToggleLayout={toggleLayout}
+      todayWide={todayWide} onToggleTodayWide={toggleTodayWide}
       theme={theme} onToggleTheme={toggleTheme}
       onCustomizeAppearance={() => { setSettingsOpen(false); setAppearanceOpen(true) }}
       tabOrder={tabOrder} startTab={startTab}

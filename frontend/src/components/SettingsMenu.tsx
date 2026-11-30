@@ -23,7 +23,9 @@ import { DEFAULT_LANGUAGE, LANGUAGES, languageLabel, type Language } from '../la
 import { useT } from '../i18n'
 import type { List } from '../api'
 import type { Tab, TabStart } from '../tabs'
-import { DEFAULT_LAYOUT, layoutKey, type Layout } from '../layout'
+import {
+  DEFAULT_LAYOUT, DEFAULT_TODAY_WIDE, layoutKey, todayWideKey, type Layout, type TodayWide,
+} from '../layout'
 import { ArchivedCalendarsSection } from './ArchivedCalendarsSection'
 import { ConnectionsSection } from './ConnectionsSection'
 import { DisplaysSection } from './DisplaysSection'
@@ -88,7 +90,7 @@ const SOURCE_URL = 'https://github.com/nicholaskmitchell/smylte'
 
 export function SettingsMenu({
   initialSection,
-  layout, onToggleLayout,
+  layout, onToggleLayout, todayWide, onToggleTodayWide,
   theme, onToggleTheme, onCustomizeAppearance,
   tabOrder, startTab, onTabOrderChange, onStartTabChange,
   timeFormat, onToggleTimeFormat,
@@ -119,6 +121,10 @@ export function SettingsMenu({
   /** The app's frame (see layout.ts). */
   layout: Layout
   onToggleLayout: () => void
+  /** How Today uses a wide window (see layout.ts). The row shows only when
+   *  the toggle is passed and the sidebar layout is on: Classic has no split. */
+  todayWide?: TodayWide
+  onToggleTodayWide?: () => void
   theme: string
   onToggleTheme: () => void
   onCustomizeAppearance: () => void
@@ -417,6 +423,20 @@ export function SettingsMenu({
             <Hint>
               {withDefault(tr('settings.layout.hint'), tr(layoutKey(DEFAULT_LAYOUT)))}
             </Hint>
+            {onToggleTodayWide && layout === 'sidebar' && (
+              <>
+                <div className="menu-row">
+                  <label>{tr('settings.todayWide')}</label>
+                  <button type="button" className="menu-toggle" onClick={onToggleTodayWide}
+                    aria-label={tr('settings.todayWide.aria')}>
+                    {tr(todayWideKey(todayWide ?? DEFAULT_TODAY_WIDE))}
+                  </button>
+                </div>
+                <Hint>
+                  {withDefault(tr('settings.todayWide.hint'), tr(todayWideKey(DEFAULT_TODAY_WIDE)))}
+                </Hint>
+              </>
+            )}
             <div className="menu-row">
               <label>{tr('settings.theme')}</label>
               <button className="menu-toggle" onClick={onToggleTheme}>

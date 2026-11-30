@@ -328,12 +328,14 @@
 }
 
 /* ---- Today ---------------------------------------------------------------
-   The day at the same measure as a list, or — past TODAY_SIDE_COLUMN_MIN
-   (TodayView.tsx), which marks the pane `data-cols="two"` — the day and the
-   calendar strip side by side at a wider one. The header, the day's load, the
-   focus card, the list head and the composer take whichever measure the rows
-   below them have, so their right edges line up. The strip stays in view
-   while the day scrolls. */
+   The day at the same measure as a list, or — past SPLIT_MIN (split.ts) — the
+   day and the calendar beside it. By default that is a split (`data-cols=
+   "split"`, below the divider rules); the owner's "centred" marks the pane
+   `data-cols="two"` and `data-wide="centred"` and sets the day and the
+   calendar strip side by side at a wider measure, centred. The header, the
+   day's load, the focus card, the list head and the composer take whichever
+   measure the rows below them have, so their edges line up. The strip stays
+   in view while the day scrolls. */
 /* One column is the wrapper as a plain block; two is a grid. The wrapper is
    there either way (TodayColumns), so crossing the width moves no row. */
 .today-pane[data-cols="two"] .today-cols {
@@ -358,6 +360,26 @@
   }
   .shell[data-layout="sidebar"] .today-pane > .scroll {
     padding-right: max(0px, 100% - var(--today-measure) - 2 * var(--gutter));
+  }
+  /* Centred: the same measure, with the room left over split evenly either
+     side instead of all of it on the right. Under Field notes the pane itself
+     scrolls, so a classic scrollbar takes its width out of the right and the
+     column sits half a scrollbar left of centre. */
+  .shell[data-layout="sidebar"] .today-pane[data-cols="two"][data-wide="centred"] > .content-head,
+  .shell[data-layout="sidebar"] .today-pane[data-cols="two"][data-wide="centred"] > .today-load,
+  .shell[data-layout="sidebar"] .today-pane[data-cols="two"][data-wide="centred"] > .cal-partial,
+  .shell[data-layout="sidebar"] .today-pane[data-cols="two"][data-wide="centred"] > .fn-list-head,
+  .shell[data-layout="sidebar"] .today-pane[data-cols="two"][data-wide="centred"] > .composer-foot {
+    padding-left: max(var(--gutter), (100% - var(--today-measure)) / 2);
+    padding-right: max(var(--gutter), (100% - var(--today-measure)) / 2);
+  }
+  .shell[data-layout="sidebar"] .today-pane[data-cols="two"][data-wide="centred"] > .scroll {
+    padding-left: max(0px, (100% - var(--today-measure)) / 2 - var(--gutter));
+    padding-right: max(0px, (100% - var(--today-measure)) / 2 - var(--gutter));
+  }
+  .shell[data-layout="sidebar"] .today-pane[data-cols="two"][data-wide="centred"] > .focus-card {
+    margin-left: max(var(--gutter), (100% - var(--today-measure)) / 2);
+    margin-right: max(var(--gutter), (100% - var(--today-measure)) / 2);
   }
   /* The ··· menu hangs from its own buttons here. Classic places it on the
      header's gutter, which is where the buttons end there; the measure moves
@@ -390,3 +412,98 @@
 .shell[data-layout="sidebar"] .day-agenda .agenda-ev > * { order: 2; }
 .shell[data-layout="sidebar"] .today-agenda .agenda-ev > .t,
 .shell[data-layout="sidebar"] .day-agenda .agenda-ev > .t { order: 0; }
+
+/* ---- the divider between two panes ---------------------------------------
+   A wide window splits a pane (split.ts). The divider is 8px of hit area with a
+   1px line centred in it, so the line stays as quiet as every other rule and
+   the thing to grab is still wider than it. On hover, focus and drag the line
+   thickens and takes the ghost edge colour, which every design declares;
+   --rule-strong exists only under Field notes. */
+.shell[data-layout="sidebar"] { --divider-w: 8px; }
+.shell[data-layout="sidebar"] .pane-divider {
+  flex: 0 0 var(--divider-w); align-self: stretch; position: relative;
+  cursor: col-resize; touch-action: none; --focus-offset: -2px;
+}
+.shell[data-layout="sidebar"] .pane-divider::before {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 50%;
+  width: 1px; margin-left: -0.5px; background: var(--rule);
+}
+@media (hover: hover) {
+  .shell[data-layout="sidebar"] .pane-divider:hover::before {
+    width: 2px; margin-left: -1px; background: var(--ghost-hover-edge);
+  }
+}
+.shell[data-layout="sidebar"] .pane-divider:focus-visible::before,
+.shell[data-layout="sidebar"] .work[data-dragging] > .pane-divider::before {
+  width: 2px; margin-left: -1px; background: var(--ghost-hover-edge);
+}
+/* A finger needs more than 8px: the target grows to 44px without moving the
+   panes, over the edges of both. */
+@media (pointer: coarse) {
+  .shell[data-layout="sidebar"] .pane-divider::after { content: ''; position: absolute; inset: 0 -18px; }
+}
+/* While dragging, the cursor and the selection belong to the drag wherever the
+   pointer is. The container itself, never `*`: web-tells.test.ts bans that. */
+.shell[data-layout="sidebar"] .work[data-dragging] {
+  cursor: col-resize; -webkit-user-select: none; user-select: none;
+}
+
+/* ---- the Tasks split ------------------------------------------------------
+   A list-shaped pane on a wide window (TasksView): the list on the left at the
+   divider's width, the open task on the right. The list keeps 360px either
+   way, and so does the task, whatever width was saved on a bigger window. The
+   measure is the list's own width here (keyed on `[data-pane]`, which Today's
+   pane lacks), so the measure rules above resolve to the gutter. */
+.shell[data-layout="sidebar"] .work[data-split] > .content[data-pane] {
+  flex: 0 0 clamp(360px, var(--split-w, 560px), calc(100% - 360px - var(--divider-w)));
+  --measure: 100%;
+}
+.shell[data-layout="sidebar"] .work[data-split] > .task-pane {
+  flex: 1 1 0; min-width: 0; overflow-y: auto; display: flex; flex-direction: column;
+}
+/* Nothing open: the drawing, or a line, a little above the middle (the
+   two spacers split the room 2:3, which puts the block at 40%). */
+.shell[data-layout="sidebar"] .task-pane-blank {
+  flex: 1 0 auto; display: flex; flex-direction: column; align-items: center;
+}
+.shell[data-layout="sidebar"] .task-pane-blank::before { content: ''; flex: 2; }
+.shell[data-layout="sidebar"] .task-pane-blank::after { content: ''; flex: 3; }
+.shell[data-layout="sidebar"] .task-pane-detail {
+  display: flex; flex-direction: column; gap: 12px; padding: 18px var(--gutter) 24px; max-width: 640px;
+}
+/* The modal's head, as a heading: no margins of its own. */
+.shell[data-layout="sidebar"] .task-pane-detail > .modal-head > .modal-title { margin: 0; }
+/* The pane and the task in it take focus themselves when nothing in them did
+   (useLayer, and the row that has gone), as a dialog does: not controls, so no
+   ring (tokens.css). */
+.shell[data-layout="sidebar"] .task-pane[tabindex="-1"]:focus-visible,
+.shell[data-layout="sidebar"] .task-pane-detail[tabindex="-1"]:focus-visible { outline: none; }
+/* The open row, in the tint hover gives it, in every design. */
+.shell[data-layout="sidebar"] .work[data-split] .task[data-open],
+.shell[data-layout="sidebar"] .work[data-split] .task-row[data-open] { background: var(--row-hover); }
+
+/* ---- the Today split ------------------------------------------------------
+   Today on a wide window by default (TodayView): the day on the left, the
+   calendar on the right, reading ahead. With no saved width the day takes its
+   measure and gutters, as it does alone, unless that would leave the calendar
+   under 320px; a saved width is held so the calendar keeps 280px. The day's
+   own measure is then its pane's width, so the measure rules above resolve to
+   the gutter. */
+.shell[data-layout="sidebar"] .today-work[data-split] > .today-pane {
+  flex: 0 0 clamp(480px,
+    var(--split-w, min(calc(var(--measure) + 2 * var(--gutter)), calc(100% - 320px - var(--divider-w)))),
+    calc(100% - 280px - var(--divider-w)));
+}
+.shell[data-layout="sidebar"] .today-pane[data-cols="split"] { --today-measure: 100%; }
+.shell[data-layout="sidebar"] .today-work[data-split] > .today-cal {
+  flex: 1 1 0; min-width: 0; overflow-y: auto; padding: 26px 0 24px;
+  /* Flush with the window's edges, so the ring is drawn inside it. */
+  --focus-offset: -2px;
+}
+/* A day per cell, as many across as the pane has room for. */
+.shell[data-layout="sidebar"] .today-days {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  align-items: start; column-gap: 8px;
+}
+/* A label, not a heading's type: "On the calendar" and its days are one role. */
+.shell[data-layout="sidebar"] .today-day-head { margin: 0; font-weight: inherit; }

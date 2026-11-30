@@ -7,6 +7,10 @@ import { TodayView, dueFromParse, orderEntries, weekStartOf } from './TodayView'
 import { DataProvider } from '../data'
 import { pressBack, withPrompt } from '../test/back'
 import { ShellProvider } from '../shell'
+import { setBreakpoint } from '../test/setup'
+import { _resetTasksSettled } from '../useTasksSettled'
+import { localeFor } from '../lang'
+import type { TodayWide } from '../layout'
 import {
   cacheDayPlan, cacheDayRange, cacheHabits,
   readCachedDayPlan, readCachedHabits, setCacheUser,
@@ -161,6 +165,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   setCacheUser('')
   localStorage.clear()
+  // Which missing tasks were already asked about is kept for the page's
+  // lifetime, and each test here is a fresh page.
+  _resetTasksSettled()
   m.lists.mockResolvedValue([list])
   m.tasks.mockResolvedValue([])
   m.calendars.mockResolvedValue([])
@@ -251,6 +258,54 @@ describe('<TodayView> the day', () => {
     expect(screen.queryByText(/nothing on today yet/i)).not.toBeInTheDocument()
     await act(async () => { settle(plan()) })
     expect(await screen.findByText(/nothing on today yet/i)).toBeInTheDocument()
+  })
+})
+
+// ── a planned task this tab has not fetched ─────────────────────────────────
+
+describe('<TodayView> before a planned task is called gone', () => {
+  // The day is read fresh, but the task array can be from before the machine
+  // slept: a task created elsewhere since then is named by the day and missing
+  // from the array. Today asks the server once more before saying it is gone.
+  const GONE = 'This task is no longer in your lists'
+  const planned = () => plan([
+    entry({ entry_id: 'a', kind: 'task', list: 'l1', uid: 'u1', title: null, source: 'auto' }),
+  ])
+
+  it('fetches the lists again and shows the task the second answer has', async () => {
+    const second = held<Task[]>()
+    m.tasks.mockResolvedValueOnce([]).mockReturnValueOnce(second.promise as never)
+    m.openDay.mockResolvedValue(planned())
+    setup()
+
+    await waitFor(() => expect(m.tasks).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(rowTitles()).toEqual(['']))
+    expect(screen.queryByText(GONE)).not.toBeInTheDocument()
+
+    await act(async () => { second.land([task({ uid: 'u1', summary: 'Ship it' })]) })
+    await waitFor(() => expect(rowTitles()).toEqual(['Ship it']))
+    expect(screen.queryByText(GONE)).not.toBeInTheDocument()
+  })
+
+  it('calls a task gone once the second answer lacks it too, and asks no third time', async () => {
+    m.openDay.mockResolvedValue(planned())
+    setup()
+
+    expect(await screen.findByText(GONE)).toBeInTheDocument()
+    expect(m.tasks).toHaveBeenCalledTimes(2)
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(m.tasks).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not call a task gone when its list did not answer', async () => {
+    m.tasks.mockRejectedValue(new Error('list fetch failed'))
+    m.openDay.mockResolvedValue(planned())
+    setup()
+
+    await waitFor(() => expect(m.tasks).toHaveBeenCalledTimes(2))
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(rowTitles()).toEqual([''])
+    expect(screen.queryByText(GONE)).not.toBeInTheDocument()
   })
 })
 
@@ -5248,16 +5303,16 @@ describe('what was worked', () => {
 // The frame reaches this tab through the shell (shell.tsx). Everything above
 // runs with no provider, which is Classic — the tree this tab always had — so
 // these are the cases that differ: where the add box sits, and the calendar
-// strip's column on a wide window.
+// strip's column, or pane, on a wide window.
 
 describe('<TodayView> under the sidebar layout', () => {
   const sidebar = { layout: 'sidebar' as const, navSlot: null, navCollapsed: false }
   const width = (w: number) =>
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: w })
-  const setupIn = (w: number) => {
+  const setupIn = (w: number, todayWide?: TodayWide) => {
     width(w)
     render(
-      <ShellProvider value={sidebar}>
+      <ShellProvider value={{ ...sidebar, todayWide }}>
         <DataProvider rev={0} onExpire={vi.fn()}>
           <TodayView rev={0} onExpire={vi.fn()} />
         </DataProvider>
@@ -5283,9 +5338,12 @@ describe('<TodayView> under the sidebar layout', () => {
     m.calendars.mockResolvedValue([cal])
     m.events.mockResolvedValue([calEvent()])
     m.openDay.mockResolvedValue(plan([entry({ title: 'Water the plants' })]))
-    setupIn(1200)
+    setupIn(1200, 'centred')
     await screen.findByText('Water the plants')
     expect(document.querySelector('.today-pane')).toHaveAttribute('data-cols', 'two')
+    expect(document.querySelector('.today-pane')).toHaveAttribute('data-wide', 'centred')
+    expect(document.querySelector('.today-work')).not.toHaveAttribute('data-split')
+    expect(screen.queryByRole('separator')).toBeNull()
     const side = screen.getByRole('complementary', { name: 'On the calendar' })
     expect(await within(side).findByText('Standup')).toBeInTheDocument()
     // …and the day's own column does not draw it a second time.
@@ -5305,30 +5363,148 @@ describe('<TodayView> under the sidebar layout', () => {
       .findByText('Standup')).toBeInTheDocument()
   })
 
-  it('keeps an estimate being typed when the window crosses the column width', async () => {
+  it.each([['split', 'split'], ['centred', 'two']] as const)(
+    'keeps an estimate being typed when the window crosses the column width (%s)', async (wideAs, cols) => {
     // Crossing the width used to move the day's rows from a fragment into a
     // div, which remounted every row: the input went, focus fell to <body>,
     // and the draft was dropped without a save (EstimateCell saves on blur,
-    // and a removed input never blurs).
+    // and a removed input never blurs). The split adds a divider and a pane
+    // beside the day, inside a wrapper that is there either way.
     m.calendars.mockResolvedValue([cal])
     m.events.mockResolvedValue([calEvent()])
     m.openDay.mockResolvedValue(plan([entry({ title: 'Water the plants' })]))
     m.patchDayEntry.mockImplementation(async (_d, id, body) =>
       entry({ entry_id: id, title: 'Water the plants', ...body as object }))
-    const user = setupIn(1200)
+    const user = setupIn(1200, wideAs)
     await screen.findByText('Water the plants')
+    expect(document.querySelector('.today-pane')).toHaveAttribute('data-cols', cols)
     await user.click(screen.getByRole('button', { name: /^Estimate Water the plants$/ }))
     const input = screen.getByLabelText('Minutes for Water the plants')
-    await user.type(input, '45')
+    await user.type(input, '4')
 
     await act(async () => { width(1000); window.dispatchEvent(new Event('resize')) })
     expect(document.querySelector('.today-pane')).not.toHaveAttribute('data-cols')
     expect(input.isConnected, 'the input was remounted').toBe(true)
+    expect(document.activeElement).toBe(input)
+    await user.type(input, '5')
+
+    await act(async () => { width(1200); window.dispatchEvent(new Event('resize')) })
+    expect(document.querySelector('.today-pane')).toHaveAttribute('data-cols', cols)
+    expect(input.isConnected, 'the input was remounted on the way back').toBe(true)
     expect(document.activeElement).toBe(input)
     expect(input).toHaveValue(45)
 
     await user.keyboard('{Enter}')
     await waitFor(() => expect(m.patchDayEntry).toHaveBeenCalledWith(
       today(), 'e1', { estimate_minutes: 45 }))
+  })
+
+  // ── the split, Today's default on a wide window ──────────────────────────
+  it('puts the calendar in a pane of its own beside the day', async () => {
+    m.calendars.mockResolvedValue([cal])
+    m.events.mockResolvedValue([calEvent()])
+    m.openDay.mockResolvedValue(plan([entry({ title: 'Water the plants' })]))
+    setupIn(1200)
+    await screen.findByText('Water the plants')
+    expect(document.querySelector('.today-work')).toHaveAttribute('data-split', '')
+    expect(document.querySelector('.today-pane')).toHaveAttribute('data-cols', 'split')
+    expect(document.querySelector('.today-pane')).not.toHaveAttribute('data-wide')
+    const aside = document.querySelector('aside.today-cal') as HTMLElement
+    expect(aside).not.toBeNull()
+    expect(aside).toHaveAccessibleName('On the calendar')
+    expect(within(aside).getByText('On the calendar')).toBeInTheDocument()
+    expect(await within(aside).findByText('Standup')).toBeInTheDocument()
+    // …and nowhere in the day: no column beside it, and no block under it.
+    expect(document.querySelector('.today-side')).toBeNull()
+    const pane = document.querySelector('.today-pane') as HTMLElement
+    expect(within(pane).queryByText('On the calendar')).toBeNull()
+    expect(within(pane).queryByText('Standup')).toBeNull()
+    const sep = screen.getByRole('separator')
+    expect(sep).toHaveAttribute('aria-controls', 'today-day-pane')
+    expect(document.getElementById('today-day-pane')).toBe(pane)
+  })
+
+  it('lists today and the next days that have something on, at most five of them', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    // Mid-month, so the next week is well inside the fetched grid.
+    vi.setSystemTime(new Date(2026, 7, 10, 9, 0))
+    try {
+      const on = (n: number) => calEvent({
+        uid: `ev${n}`, id: `ev${n}`, href: `/c1/ev${n}.ics`, summary: `Event ${n}`,
+        start: `${inDays(n)}T09:00:00`, end: `${inDays(n)}T10:00:00`,
+      })
+      m.calendars.mockResolvedValue([cal])
+      // Nothing today; a gap at +2; seven days with events after it.
+      m.events.mockResolvedValue([1, 3, 4, 5, 6, 7, 8].map(on))
+      m.openDay.mockResolvedValue(plan([entry({ title: 'Water the plants' })]))
+      width(1200)
+      render(
+        <ShellProvider value={sidebar}>
+          <DataProvider rev={0} onExpire={vi.fn()}>
+            <TodayView rev={0} onExpire={vi.fn()} />
+          </DataProvider>
+        </ShellProvider>,
+      )
+      await screen.findByText('Water the plants')
+      const aside = document.querySelector('aside.today-cal') as HTMLElement
+      await within(aside).findByText('Event 1')
+      const heads = [...aside.querySelectorAll('.today-day-group > h3.today-day-head')]
+        .map((h) => h.textContent)
+      const dated = (n: number) => new Date(`${inDays(n)}T00:00`).toLocaleDateString(
+        localeFor('en'), { weekday: 'long', month: 'long', day: 'numeric' })
+      expect(heads).toEqual([0, 1, 3, 4, 5, 6].map(dated))
+      expect(aside.querySelectorAll('.today-day-group')).toHaveLength(6)
+      // Today's group is there with nothing in it, and says so.
+      const first = aside.querySelector('.today-day-group') as HTMLElement
+      expect(within(first).getByText('Nothing on the calendar today.')).toBeInTheDocument()
+      expect(within(aside).queryByText('Event 7')).toBeNull()
+      expect(within(aside).queryByText('Event 8')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('splits nothing on a day being looked back at', async () => {
+    m.calendars.mockResolvedValue([cal])
+    m.events.mockResolvedValue([calEvent()])
+    m.openDay.mockResolvedValue(plan([entry({ title: 'Water the plants' })]))
+    const user = setupIn(1200)
+    await screen.findByText('Water the plants')
+    expect(document.querySelector('.today-work')).toHaveAttribute('data-split', '')
+    await back(user)
+    await waitFor(() => expect(m.day).toHaveBeenCalled())
+    expect(document.querySelector('.today-work')).not.toHaveAttribute('data-split')
+    expect(document.querySelector('.today-pane')).not.toHaveAttribute('data-cols')
+    expect(document.querySelector('.today-cal')).toBeNull()
+    expect(document.querySelector('.today-day-group')).toBeNull()
+    expect(screen.queryByRole('separator')).toBeNull()
+  })
+
+  it('splits nothing while reviewing today', async () => {
+    m.calendars.mockResolvedValue([cal])
+    m.events.mockResolvedValue([calEvent()])
+    m.openDay.mockResolvedValue(plan([entry({ title: 'Water the plants' })]))
+    const user = setupIn(1200)
+    await screen.findByText('Water the plants')
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    expect(document.querySelector('.today-work')).not.toHaveAttribute('data-split')
+    expect(document.querySelector('.today-pane')).not.toHaveAttribute('data-cols')
+    expect(document.querySelector('.today-cal')).toBeNull()
+    expect(screen.queryByRole('separator')).toBeNull()
+  })
+
+  it('keeps one column on a phone', async () => {
+    m.calendars.mockResolvedValue([cal])
+    m.events.mockResolvedValue([calEvent()])
+    m.openDay.mockResolvedValue(plan([entry({ title: 'Water the plants' })]))
+    setBreakpoint(true)
+    setupIn(1200)
+    await screen.findByText('Water the plants')
+    expect(document.querySelector('.today-work')).not.toHaveAttribute('data-split')
+    expect(document.querySelector('.today-pane')).not.toHaveAttribute('data-cols')
+    expect(document.querySelector('.today-cal')).toBeNull()
+    expect(screen.queryByRole('separator')).toBeNull()
+    expect(await within(document.querySelector('.today-main') as HTMLElement)
+      .findByText('Standup')).toBeInTheDocument()
   })
 })

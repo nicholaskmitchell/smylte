@@ -136,7 +136,12 @@ across the day columns don't ask, so they record a move as late.
 **Rows and the add box.** A filled square is a task (a real VTODO that syncs),
 a hollow one is a note (this day only, in Smylte only), and `↻` is a habit. The
 add box parses a line ("invoice friday", "gym at 7") and shows what Enter will
-create and where, with a one-press switch between task and note.
+create and where, with a one-press switch between task and note. Before a
+planned task is called "no longer in your lists", the app re-reads the lists
+once (and the list set too, if the task's list is one it has not seen). A task
+whose list failed to load is never called gone, and nor is one whose list is
+still unknown because that re-read of the list set failed. After the machine
+wakes from sleep, the app reopens its live connection and resyncs.
 
 **Habits** are rules that add a row to the day on chosen weekdays. Each
 occurrence is an ordinary day-plan row. No VTODO or RRULE is written, so nothing
@@ -168,6 +173,9 @@ scorecard. Only today can be opened. Reading a past day never creates one.
 are covered. Notes and habits are excluded, since folding habits in would let
 the figure rise on a day nothing was finished. There's no target and no colour.
 Home shows the last few weeks so the number has context.
+
+**On a wide window** the day and the calendar sit side by side, or centred if
+the owner prefers; see Split panes under Across the app.
 
 ## Focus
 
@@ -621,6 +629,23 @@ has gone too (Settings handing over to Appearance), it returns to what opened
 the layer before. A text field is never refocused, because that opens a phone's
 keyboard, and focus the closing action put elsewhere is left there. This applies
 in browsers and the desktop clients as well.
+
+**Split panes.** A window wide enough shows a list beside what it opens. It
+splits only under the Sidebar layout, never on a phone, and only from 1100px
+wide (`SPLIT_MIN` in `split.ts`); below that nothing changes. The divider's
+width belongs to the device, not the account, so it is kept in localStorage
+(`smylte-split-tasks`, `smylte-split-today`). It drags, moves with the arrow
+keys (Shift for bigger steps) and Home/End, and goes back to the default on
+Enter or a double-click. On a touch screen its target is 44px wide. In Tasks
+the right pane shows a drawing until a task is opened, then the task. Save
+leaves it open; Park, Delete and Won't do close it; a move to another list
+follows the task. Opening another task while this one holds unsaved input asks
+first, typing survives the window crossing the width (the task moves between
+the pane and the dialog), and changing pane closes the task unless it holds
+unsaved input. Today splits by default: the day, and a calendar pane listing
+today and up to five upcoming days that have events. Appearance's *centred*
+keeps the day and the calendar strip as two columns centred in the window
+instead.
 
 **iOS Home Screen web app.** iOS 27 puts a frosted blur across the top of a site
 opened from the Home Screen, reaching about 40pt below the status bar even at

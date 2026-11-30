@@ -293,6 +293,8 @@ import { useEscape, useFieldNotes, useHour, useIsMobile, useMinWidth } from '../
 import { queueOf } from '../focus'
 import { useLayer } from '../layers'
 import { useShell } from '../shell'
+import { DEFAULT_TODAY_WIDE } from '../layout'
+import { SPLIT_MIN, useSplit } from '../split'
 import {
   CACHE_DEBOUNCE_MS,
   cacheDayPlan, cacheDayRange, cacheHabits,
@@ -314,6 +316,7 @@ import { DateTimeInput } from './DateTimeInput'
 import { WasDue } from './WasDue'
 import { PlanRitual } from './PlanRitual'
 import { ShutdownRitual } from './ShutdownRitual'
+import { useTasksSettled } from '../useTasksSettled'
 import { CheckInk, HomeInk, IconInk, StrikeInk } from './Marks'
 import { useAddAction } from '../addaction'
 import { ViewDrawing } from './DayDrawing'
@@ -321,6 +324,7 @@ import { FocusCard } from './FocusCard'
 import type { DayState } from '../drawing'
 import { useT } from '../i18n'
 import { InkSelect } from './InkSelect'
+import { PaneDivider } from './PaneDivider'
 
 /** How far ahead the "next 7 days" suggestions reach. Same horizon as the Home
  *  dashboard's Upcoming module, so the two never disagree about what is soon. */
@@ -692,10 +696,16 @@ export function TodayView({
   const tf = useTimeFormat()
   // The frame this tab is drawn in (see layout.ts). Under the sidebar layout
   // the add box is a composer at the foot of the pane, and on a screen wide
-  // enough the calendar strip takes a column of its own beside the day.
-  const { layout } = useShell()
+  // enough the calendar takes a pane of its own beside the day (or, if the
+  // owner chose centred, a column beside it).
+  const { layout, todayWide: shellTodayWide } = useShell()
+  const todayWide = shellTodayWide ?? DEFAULT_TODAY_WIDE
   const isMobile = useIsMobile()
-  const wide = useMinWidth(TODAY_SIDE_COLUMN_MIN)
+  // SPLIT_MIN is the narrowest window with room for the calendar beside the
+  // day: the app sidebar, a day column at a readable width and a strip of
+  // times and titles, with gutters between.
+  const wide = useMinWidth(SPLIT_MIN)
+  const splitState = useSplit('today')
   const { lists, tasks, loaded, create, toggle, saveDetail, park } = useTaskData()
 
   // ── the day, and the rollover that keeps it honest ───────────────────────
@@ -1533,10 +1543,11 @@ export function TodayView({
    * just ended on the row it just created.
    *
    * A failed PATCH still leaves the add, and that is the honest outcome rather
-   * than a gap: `settle` puts the task's old deadline back while the day keeps
-   * a row pointing at it, which is a task planned for today whose deadline did
-   * not move. Every part of that is true and visible, and undoing the add would
-   * be this function inventing a second write to cover the first.
+   * than a gap: `patchLocal` of the painted keys puts the task's old deadline
+   * back while the day keeps a row pointing at it, which is a task planned for
+   * today whose deadline did not move. Every part of that is true and visible,
+   * and undoing the add would be this function inventing a second write to
+   * cover the first.
    */
   const reschedule = useCallback(async (t: Task, to: string) => {
     await saveDetail(t, { due: to })
@@ -2151,15 +2162,25 @@ export function TodayView({
   // it back to the calendar whose colour it should wear, and to the id the
   // hidden set is written in.
   const calByHref = useMemo(() => new Map(cals.map((c) => [c.href, c] as const)), [cals])
-  const todaysEvents = useMemo(() => {
+  const eventsByDay = useMemo(() => {
     const visible = events.filter((e) => !hidden.has(calByHref.get(e.calendar)?.id || ''))
     // Through the shared bucketer rather than a local `start` filter: a span is
     // listed on every day it covers and continuation days are marked `cont`,
     // which is what `AgendaEvent` reads to label a mid-week day of a long event
     // correctly. A one-day filter would drop a three-day conference on days two
     // and three.
-    return bucketByDay(visible, days).get(day) ?? []
-  }, [events, hidden, calByHref, days, day])
+    return bucketByDay(visible, days)
+  }, [events, hidden, calByHref, days])
+  const todaysEvents = useMemo(() => eventsByDay.get(day) ?? [], [eventsByDay, day])
+  // The split's calendar pane reads ahead: today, then the next few days of the
+  // same grid that have something on them. Empty days are skipped, so the pane
+  // is a list of what is coming rather than a week of "nothing".
+  const upcomingDays = useMemo(() => {
+    const at = days.findIndex((d) => ymd(d) === today)
+    if (at < 0) return []
+    return days.slice(at + 1).map(ymd)
+      .filter((k) => (eventsByDay.get(k)?.length ?? 0) > 0).slice(0, UPCOMING_DAYS)
+  }, [days, today, eventsByDay])
 
   const eventStyle = useCallback((e: CalEvent): CSSProperties | undefined => {
     const c = cssColor(calByHref.get(e.calendar)?.color)
@@ -2186,10 +2207,14 @@ export function TodayView({
   const isDone = useCallback(
     (e: DayEntry) => rowDone(e, taskFor(e), isToday), [taskFor, isToday])
 
+  // Before a row reads "no longer in your lists", the server is asked once
+  // more, and a row whose list failed to load never reads so — see the hook.
+  const settled = useTasksSettled(allEntries)
+
   /** What a row reads as. Same lifting, same reason, as `isDone` — a task entry
    *  carries no title of its own and only this view can resolve one. */
   const titleOf = useCallback(
-    (e: DayEntry) => entryTitle(e, taskFor(e), loaded, tr), [taskFor, loaded, tr])
+    (e: DayEntry) => entryTitle(e, taskFor(e), settled(e), tr), [taskFor, settled, tr])
   // Through `rowDone`, the same call each row's own mark makes and with the same
   // `isToday`, which is the whole point of that helper existing: on a finished
   // day this figure counts what was done ON THAT DAY, and a header answering
@@ -2431,7 +2456,8 @@ export function TodayView({
     [dragId, dayRows])
 
   const rowFor = (e: DayEntry, worked = false) => (
-    <TodayRow key={e.entry_id} entry={e} task={taskFor(e)} tasksLoaded={loaded} worked={worked}
+    <TodayRow key={e.entry_id} entry={e} task={taskFor(e)} tasksLoaded={settled(e)}
+      worked={worked}
       color={colorOf(e.list)} onToggleTask={toggle} onToggleEntry={toggleEntry}
       onDrop={drop} onEstimate={setEstimate}
       // A past day hands out no controls at all: see the header. The flag says
@@ -2509,10 +2535,14 @@ export function TodayView({
   // under the header. One element, placed in one spot or the other, so the
   // DOM order is the visual order either way and Tab reaches it where it is.
   const footComposer = layout === 'sidebar'
-  // The calendar strip takes its own column when there is room for two: the
-  // sidebar layout, on a desktop, past TODAY_SIDE_COLUMN_MIN. Only while the
-  // day is live — a review has no strip to move (see the look-back below).
-  const sideCal = layout === 'sidebar' && !isMobile && wide && !reviewing
+  // The calendar takes a place of its own when there is room for two: the
+  // sidebar layout, on a desktop, past SPLIT_MIN. Only while the day is live —
+  // a review has no strip to move (see the look-back below). By default that
+  // place is a pane beside the day, behind a divider; the owner's "centred"
+  // (Appearance) keeps the older two columns, centred in the window.
+  const wideToday = layout === 'sidebar' && !isMobile && wide && !reviewing
+  const split = wideToday && todayWide === 'split'
+  const sideCal = wideToday && todayWide === 'centred'
   // The coral add (addaction.tsx) opens this composer, on the live day only.
   useAddAction('today', isToday ? () => {
     setComposing(true)
@@ -2677,6 +2707,25 @@ export function TodayView({
       <div className="label section-label">{tr('today.onTheCalendar')}</div>
       <CalendarStrip events={todaysEvents} day={day} loaded={calsLoaded}
         styleOf={eventStyle} />
+    </>
+  )
+  // The split's pane. It reads ahead, a group per day under the same date the
+  // header uses. Only ever today's: `wideToday` leaves a past day unsplit.
+  const calendarPane = (
+    <>
+      <div className="label section-label">{tr('today.onTheCalendar')}</div>
+      <div className="today-days">
+        {[today, ...upcomingDays].map((k) => (
+          <section className="today-day-group" key={k}>
+            <h3 className="label section-label today-day-head">
+              {new Date(`${k}T00:00`).toLocaleDateString(locale,
+                { weekday: 'long', month: 'long', day: 'numeric' })}
+            </h3>
+            <CalendarStrip events={eventsByDay.get(k) ?? []} day={k} loaded={calsLoaded}
+              styleOf={eventStyle} />
+          </section>
+        ))}
+      </div>
     </>
   )
 
@@ -2897,7 +2946,15 @@ export function TodayView({
     // The rituals render inside `.modal`, OUTSIDE this element, so they keep
     // the shared roomier values — which is right: a dialog has room a tab does
     // not.
-    <div className="content today-pane" data-cols={sideCal ? 'two' : undefined}>
+    //
+    // `today-work` is there ALWAYS, in both layouts, split or not, for the
+    // reason TodayColumns gives: the tree under it must not change shape when
+    // the window crosses SPLIT_MIN, or every row remounts.
+    <div className="work today-work" data-split={split ? '' : undefined}
+      style={split ? splitState.style : undefined}>
+    <div className="content today-pane" id="today-day-pane"
+      data-cols={split ? 'split' : sideCal ? 'two' : undefined}
+      data-wide={sideCal ? 'centred' : undefined}>
       {/* `today-head` because this header holds more than any other tab's — a
           title, a two-button day nav, a date, a count and TWO named actions
           plus an overflow menu — and on a phone that is a layout question the
@@ -3356,7 +3413,7 @@ export function TodayView({
                 never asked for; widening the window instead would cost the
                 shared fetch for every account. A look-back is about what was
                 planned and what got done in any case. */}
-            {!sideCal && calendarBlock}
+            {!sideCal && !split && calendarBlock}
           </>
         ) : (
           <LookBack review={review} offPlan={offPlan} renderRow={renderReviewRow}
@@ -3520,13 +3577,23 @@ export function TodayView({
         <div className="composer-foot" data-open={composing ? '' : undefined}>{addForm}</div>
       )}
     </div>
+    {split && (
+      <PaneDivider id="today" controls="today-day-pane" onCommit={splitState.commit}
+        label={tr('split.resize')} />
+    )}
+    {/* Focusable: the pane scrolls on its own, so a keyboard needs a way in. */}
+    {split && (
+      <aside className="today-cal" tabIndex={0} aria-label={tr('today.onTheCalendar')}>
+        {calendarPane}
+      </aside>
+    )}
+    </div>
   )
 }
 
-/** The narrowest window that gives Today's calendar strip a column of its own
- *  beside the day, under the sidebar layout: the app sidebar, a day column at
- *  a readable width and a strip of times and titles, with gutters between. */
-const TODAY_SIDE_COLUMN_MIN = 1100
+/** Today, then at most this many following days with events, in the split's
+ *  calendar pane. */
+const UPCOMING_DAYS = 5
 
 /**
  * The day and, when there is one, the column beside it.
@@ -3534,7 +3601,7 @@ const TODAY_SIDE_COLUMN_MIN = 1100
  * Under the sidebar layout the wrapper is ALWAYS there, one column or two,
  * and only the aside comes and goes (the grid itself is CSS, on the pane's
  * `data-cols`). The day's rows must keep their parent across the switch:
- * crossing TODAY_SIDE_COLUMN_MIN — a resize, a snapped window, devtools
+ * crossing SPLIT_MIN — a resize, a snapped window, devtools
  * opening — or entering Review would otherwise move them from a fragment into
  * a div, React would remount every row, and an estimate being typed would be
  * dropped unsaved (EstimateCell saves on blur, and a removed input never
@@ -3953,7 +4020,8 @@ function TodayRow({
   // the tasks have actually landed: before that, "gone" would be a confident
   // claim about a fetch still in flight, so the row waits with an empty title
   // instead. `tasksLoaded` is `useTaskData().loaded`, the same gate the
-  // dashboard's TaskList uses.
+  // dashboard's TaskList uses, held back while Today asks once more for a task
+  // it cannot find and for a list whose fetch failed (see `useTasksSettled`).
   const gone = isTask && !task && tasksLoaded
   // Through the shared rule, so this row and the shutdown ritual's list cannot
   // come to read one entry two different ways — see `entryTitle`.

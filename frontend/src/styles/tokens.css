@@ -698,7 +698,9 @@ input, select, textarea { font-family: inherit; }
   transition: background var(--dur) var(--ease), color var(--dur-fast) var(--ease),
     border-color var(--dur-fast) var(--ease), scale var(--dur) var(--ease-press);
 }
-.btn:disabled { opacity: 0.5; cursor: default; }
+/* `aria-disabled` too: the split pane's Save stays focusable and in the tab
+   order while there is nothing to save, and has to look it all the same. */
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 .btn.ghost { background: none; color: var(--ghost-fg); border: 1px solid var(--edge-control); }
 
 /* Compact on purpose: an icon button is a toolbar glyph, and the phone gives
@@ -719,7 +721,8 @@ input, select, textarea { font-family: inherit; }
    something else is tapped — a solid accent-filled button that stays filled
    reads as stuck, or as a button that swallowed the tap. :active gives touch
    the same affordance and releases it. Disabled controls never go :active,
-   so they need no guard.
+   so they need no guard; an `aria-disabled` button does, and gets one, inside
+   `:where()` so the rules keep the specificity the overrides elsewhere count on.
 
    F3 · a filled button swaps to the accent; an outlined one (ghost, icon)
    takes a --paper fill with its border unchanged, rather than an accent
@@ -727,12 +730,12 @@ input, select, textarea { font-family: inherit; }
    already filled, and keeps its fill: hovering it used to paint its glyph in
    the accent on an accent ground, which is to say not at all. */
 @media (hover: hover) {
-  .btn:hover { background: var(--btn-hover-bg); color: var(--btn-hover-fg); }
-  .btn.ghost:hover { color: var(--ghost-hover-fg); border-color: var(--ghost-hover-edge); background: var(--ghost-hover-bg); }
+  .btn:where(:not([aria-disabled="true"])):hover { background: var(--btn-hover-bg); color: var(--btn-hover-fg); }
+  .btn.ghost:where(:not([aria-disabled="true"])):hover { color: var(--ghost-hover-fg); border-color: var(--ghost-hover-edge); background: var(--ghost-hover-bg); }
   .icon-btn:not(.active):hover { color: var(--ghost-hover-fg); border-color: var(--ghost-hover-edge); background: var(--ghost-hover-bg); }
 }
-.btn:active { background: var(--btn-hover-bg); color: var(--btn-hover-fg); scale: var(--press-scale); }
-.btn.ghost:active { color: var(--ghost-hover-fg); border-color: var(--ghost-hover-edge); background: var(--ghost-hover-bg); }
+.btn:where(:not([aria-disabled="true"])):active { background: var(--btn-hover-bg); color: var(--btn-hover-fg); scale: var(--press-scale); }
+.btn.ghost:where(:not([aria-disabled="true"])):active { color: var(--ghost-hover-fg); border-color: var(--ghost-hover-edge); background: var(--ghost-hover-bg); }
 .icon-btn:not(.active):active { color: var(--ghost-hover-fg); border-color: var(--ghost-hover-edge); background: var(--ghost-hover-bg); }
 .icon-btn:active { scale: var(--press-scale); }
 

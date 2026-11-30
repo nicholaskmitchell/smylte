@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from './App'
@@ -526,6 +526,166 @@ describe('<App> live updates', () => {
     await waitFor(() => expect(m.getSettings).toHaveBeenCalledTimes(2))
     // ...and still no task/event refetch, which is what the early return was for.
     expect(m.lists.mock.calls.length).toBe(listsBefore)
+  })
+})
+
+// ── waking up: a half-open stream after sleep never reports a drop ──────────
+
+describe('<App> coming back', () => {
+  let visibility: DocumentVisibilityState = 'visible'
+  beforeEach(() => {
+    visibility = 'visible'
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true, get: () => visibility,
+    })
+  })
+  afterEach(() => {
+    // The own property shadows jsdom's getter on the prototype; deleting it
+    // puts that back for the next suite.
+    delete (document as { visibilityState?: unknown }).visibilityState
+  })
+
+  /** Hide the page for `ms` and show it again, on a clock moved by hand. */
+  const away = (ms: number) => {
+    const t0 = Date.now()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(t0)
+    visibility = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    now.mockReturnValue(t0 + ms)
+    visibility = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    now.mockRestore()
+  }
+
+  const settled = async () => {
+    render(<App />)
+    await screen.findByRole('button', { name: 'Tasks' })
+    await waitFor(() => expect(subscribe).toHaveBeenCalled())
+    await waitFor(() => expect(m.lists).toHaveBeenCalledTimes(1))
+  }
+
+  it('refetches after the page was hidden for longer than a moment', async () => {
+    await settled()
+    await act(async () => {
+      away(31_000)
+      await new Promise((r) => setTimeout(r, 300))   // past the coalescing debounce
+    })
+    await waitFor(() => expect(m.lists).toHaveBeenCalledTimes(2))
+  })
+
+  it('does not refetch after a short alt-tab', async () => {
+    await settled()
+    await act(async () => {
+      away(5_000)
+      await new Promise((r) => setTimeout(r, 300))
+    })
+    expect(m.lists).toHaveBeenCalledTimes(1)
+  })
+
+  it('refetches when the network comes back', async () => {
+    await settled()
+    await act(async () => {
+      window.dispatchEvent(new Event('online'))
+      await new Promise((r) => setTimeout(r, 300))
+    })
+    await waitFor(() => expect(m.lists).toHaveBeenCalledTimes(2))
+  })
+
+  // With a live stream, each way back reopens it rather than only refetching.
+  describe('with a live stream', () => {
+    const kick = vi.fn()
+    beforeEach(() => {
+      vi.mocked(subscribe).mockImplementation(() => Object.assign(() => {}, { kick }))
+    })
+    afterEach(() => {
+      // Back to the bare unsubscribe the module mock was made with.
+      vi.mocked(subscribe).mockReset()
+    })
+
+    it('reopens it after the page was hidden for longer than a moment', async () => {
+      await settled()
+      act(() => { away(31_000) })
+      expect(kick).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves it after a short alt-tab', async () => {
+      await settled()
+      act(() => { away(5_000) })
+      expect(kick).not.toHaveBeenCalled()
+    })
+
+    it('reopens it when the network comes back', async () => {
+      await settled()
+      act(() => { window.dispatchEvent(new Event('online')) })
+      expect(kick).toHaveBeenCalledTimes(1)
+    })
+
+    it('reopens it when the page comes back from the back-forward cache', async () => {
+      await settled()
+      act(() => { window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })) })
+      expect(kick).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // The desktop hosts report nothing to the page around sleep, so the app
+  // watches for it itself: timers do not run while the machine is suspended,
+  // and the first tick after it wakes finds the clock far ahead.
+  describe('the wake detector', () => {
+    const kick = vi.fn()
+    let now: ReturnType<typeof vi.spyOn> | null = null
+    let clock = 0
+    beforeEach(() => {
+      // Only the interval is faked, and it still runs with real time, so the
+      // boot's own waits work as everywhere else in this file.
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true })
+      vi.mocked(subscribe).mockImplementation(() => Object.assign(() => {}, { kick }))
+    })
+    afterEach(() => {
+      now?.mockRestore()
+      now = null
+      vi.useRealTimers()
+      // Back to the bare unsubscribe the module mock was made with.
+      vi.mocked(subscribe).mockReset()
+    })
+
+    /** One tick of the detector, landing `ms` after the last by the wall clock. */
+    const tick = async (ms: number) => {
+      clock += ms
+      now ??= vi.spyOn(Date, 'now')
+      now.mockReturnValue(clock)
+      await act(async () => { vi.advanceTimersByTime(15_000) })
+    }
+    const start = async () => {
+      await settled()
+      clock = Date.now()
+    }
+
+    it('reopens the stream once when the clock jumps between two ticks', async () => {
+      await start()
+      await tick(15_000)
+      expect(kick).not.toHaveBeenCalled()
+
+      await tick(5 * 60_000)
+      expect(kick).toHaveBeenCalledTimes(1)
+
+      await tick(15_000)
+      await tick(15_000)
+      expect(kick).toHaveBeenCalledTimes(1)
+    })
+
+    it('does nothing on ordinary ticks', async () => {
+      await start()
+      for (let i = 0; i < 8; i++) await tick(15_000)
+      expect(kick).not.toHaveBeenCalled()
+    })
+
+    it('does not read a hidden tab throttled to a tick a minute as sleep', async () => {
+      await start()
+      visibility = 'hidden'
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+      for (let i = 0; i < 4; i++) await tick(65_000)
+      expect(kick).not.toHaveBeenCalled()
+    })
   })
 })
 

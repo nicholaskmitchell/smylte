@@ -10,12 +10,17 @@ import {
 import { fmtClock, fmtDue, inputLang } from '../time'
 import { sortByCompletion, sortTasks, taskKey } from '../order'
 import { useTimeFormat } from '../timeformat'
-import { useFieldNotes, useSegmentThumb, useToday } from '../hooks'
+import { useFieldNotes, useIsMobile, useMinWidth, useSegmentThumb, useToday } from '../hooks'
 import { tickExit } from '../motion'
 import { NavCollections, useEmbeddedCollections, useShell } from '../shell'
 import { AddMultipleModal } from './AddMultipleModal'
 import { WasDue } from './WasDue'
-import { dateOut, TaskModal } from './TaskModal'
+import { dateOut, TaskModal, type TaskDraft } from './TaskModal'
+import { TaskPane } from './TaskPane'
+import { PaneDivider } from './PaneDivider'
+import { Hint } from './Hint'
+import { askDiscard } from '../layers'
+import { SPLIT_MIN, useSplit } from '../split'
 import { Sidebar } from './Sidebar'
 import { SuggestionsPane } from './SuggestionsPane'
 import { CheckInk, IconInk, StrikeInk, TabInk } from './Marks'
@@ -161,7 +166,10 @@ export function TasksView({ onExpire, view, onView, sideCollapsed, onToggleSide,
     forgetOriginalDue, setDeadlineMoved, moveTask, reorder,
     taskListErrors, reloadTasks,
   } = useTaskData()
-  const [detail, setDetail] = useState<Task | null>(null)
+  // The open task, by key, and the row as it was when it opened. The editor is
+  // handed the live row (`shown`, below), so a refetch or a write reaches it;
+  // `snap` is only what is left when the row has never been seen live.
+  const [detail, setDetail] = useState<{ key: string; snap: Task } | null>(null)
   // The row the editor's "Add subtask" asked for (Field notes): its TaskGroup
   // opens the inline field the row's own "+ sub" opens, then clears this.
   const [subFor, setSubFor] = useState<string | null>(null)
@@ -742,6 +750,206 @@ export function TasksView({ onExpire, view, onView, sideCollapsed, onToggleSide,
 
   const fmtD = (d: Date) => d.toLocaleDateString(locale, { month: 'short', day: 'numeric' })
 
+  // ── the split: the list, and the task it opens beside it ─────────────────
+  //
+  // On a wide window under the sidebar layout, a list-shaped pane keeps the
+  // list on the left and opens a task on the right rather than over it. The day
+  // columns want the whole width and Suggested opens nothing, so those keep the
+  // modal, and so does every narrower window, a phone and Classic.
+  const isMobile = useIsMobile()
+  const wideSplit = useMinWidth(SPLIT_MIN)
+  const splitState = useSplit('tasks')
+  const paneId = showCompletedPane ? 'completed' : parkedOnly ? 'parked'
+    : suggestedOnly ? 'suggested' : view === 'list' ? 'list' : 'days'
+  const split = layout === 'sidebar' && !isMobile && wideSplit
+    && (paneId === 'completed' || paneId === 'parked' || (paneId === 'list' && visibleLists.length > 0))
+
+  // The row as it is now. While the form holds unsaved input it stays on the
+  // last copy it saw, even when the row has gone (a list that failed to fetch),
+  // so the input is never thrown away by something the owner did not do.
+  const live = detail ? (tasks.find((t) => taskKey(t) === detail.key) ?? null) : null
+  const lastShown = useRef<Task | null>(null)
+  if (live) lastShown.current = live
+  const shown = detail
+    ? (live ?? (lastShown.current && taskKey(lastShown.current) === detail.key
+      ? lastShown.current : detail.snap))
+    : null
+  // Read by handlers and effects that run before the next render, so a close
+  // or an open made a moment ago is the one they see.
+  const detailRef = useRef(detail)
+  detailRef.current = detail
+  // Whether the pane is what shows the open task, for a save that lands after
+  // the window crossed the split's width.
+  const splitRef = useRef(split)
+  splitRef.current = split
+  // Whether the open form holds unsaved input, as the form reports it: a ref for
+  // the handlers (the form's effect runs before this view's in the same commit),
+  // and state for the close rules to re-run on.
+  const unsavedRef = useRef(false)
+  const [detailUnsaved, setDetailUnsaved] = useState(false)
+  const reportUnsaved = useCallback((u: boolean) => {
+    unsavedRef.current = u
+    setDetailUnsaved(u)
+  }, [])
+  // What was typed into a task's form, by task key, so it survives the form
+  // remounting as the window crosses the split's width (pane to modal and
+  // back). Dropped on every close and every open.
+  const draftRef = useRef(new Map<string, TaskDraft>())
+  // Bumped after a save in the pane lands: the form takes the saved row as its
+  // baseline and keeps what is typed.
+  const [rebase, setRebase] = useState(0)
+  // The key of the task whose pane Save is in flight: Back waits for it, Save
+  // ignores presses, the form's fields are read-only, and a row clicked
+  // meanwhile is ignored. Beside it, for the handlers, the token of the newest
+  // save: each save has its own, so an older one finishing leaves a newer one in
+  // flight.
+  const [saving, setSaving] = useState<string | null>(null)
+  const savingRef = useRef<number | null>(null)
+  const saveSeq = useRef(0)
+  // The token of the newest pane save of each task, by key: only that save's
+  // landing rebases the form. An older one landing first would take what the
+  // newer one sent for saved, and a failure of the newer one would then leave
+  // its input looking saved. The pane's ✕, Escape, Back, Park, Won't do,
+  // Delete and "Add subtask" wait for a save, so two saves of one task overlap
+  // only by the route that does not: ✕ in the modal, which opens instead of
+  // the pane once the window has narrowed during the save, or the view has
+  // switched to one without the split (3-Day, Week, Suggested).
+  const latestFor = useRef(new Map<string, number>())
+  // The pane's reminder write, sent by its Save just before the PATCH: the save
+  // waits for it before rebasing, so the row it rebases on carries it.
+  const reminderWrite = useRef<Promise<boolean> | null>(null)
+  const paneLayer = useRef(0)
+  const lastFocusedInPane = useRef<HTMLElement | null>(null)
+  const listPaneRef = useRef<HTMLDivElement>(null)
+  const taskPaneRef = useRef<HTMLDivElement>(null)
+  // Where focus goes once the pane has closed: the row, or where it was.
+  const pendingFocus = useRef<{ key: string; index: number } | null>(null)
+  const openIndex = useRef(-1)
+  const cancelAsk = useRef<(() => void) | null>(null)
+  const paneRows = () => [...(listPaneRef.current?.querySelectorAll<HTMLElement>('[data-task-key]') ?? [])]
+
+  const doOpen = (t: Task) => {
+    const key = taskKey(t)
+    const was = detailRef.current
+    if (was) draftRef.current.delete(was.key)
+    draftRef.current.delete(key)
+    unsavedRef.current = false
+    setDetailUnsaved(false)
+    pendingFocus.current = null
+    openIndex.current = -1
+    const next = { key, snap: t }
+    detailRef.current = next
+    setDetail(next)
+  }
+  /** Open a task. In the split, another task holding unsaved input asks first:
+   *  switching rows there throws the input away without closing anything. While
+   *  its Save is in flight the click is ignored, as the modal ignored the list
+   *  behind it between Save and close: the form is read-only meanwhile, and a
+   *  failure stays on the input, for a retry. */
+  const open = (t: Task) => {
+    const was = detailRef.current
+    // Already open: nothing to do, and its draft must stay.
+    if (was?.key === taskKey(t)) return
+    if (split && was && saving === was.key && savingRef.current !== null) return
+    if (split && was && unsavedRef.current) {
+      cancelAsk.current?.()
+      cancelAsk.current = askDiscard({
+        discard: () => doOpen(t),
+        keep: () => { lastFocusedInPane.current?.focus({ preventScroll: true }) },
+      }, paneLayer.current)
+      return
+    }
+    doOpen(t)
+  }
+  /** Close the open task, or, with `key`, only if it is still that one (a write
+   *  that resolves after the owner moved on closes nothing). `focus` sends
+   *  focus to its row once the pane is gone; the modal's layer does that itself. */
+  const closeDetail = (focus: boolean, key?: string) => {
+    const d = detailRef.current
+    if (!d || (key !== undefined && d.key !== key)) return
+    draftRef.current.delete(d.key)
+    if (focus && split) pendingFocus.current = { key: d.key, index: openIndex.current }
+    unsavedRef.current = false
+    setDetailUnsaved(false)
+    detailRef.current = null
+    setDetail(null)
+  }
+  // An ask about switching rows goes with the task it was about.
+  useEffect(() => () => { cancelAsk.current?.(); cancelAsk.current = null }, [detail])
+
+  // Whether the open task is still on screen in this pane: one of the rows the
+  // pane renders at the top, or under a parent that is on screen itself. `up`
+  // climbs by the relation the pane renders by: in the list `rendersUnder`, as
+  // `kidRows` does (a done or parked child of an open parent is under it, but a
+  // done parent with completed tasks hidden, or a parked one, renders no
+  // children); in Completed `parentOf`, `completedKids` rendering the done
+  // children of a done parent. A fold does not count: it hides the row, which
+  // still belongs to the pane. The walk stops at a RELATED-TO ring and at a
+  // depth no real tree reaches.
+  const rendersIn = (t: Task, tops: Set<string>, under: (x: Task) => boolean,
+    up: (x: Task) => Task | null) => {
+    const seen = new Set<string>()
+    for (let cur: Task | null = t; cur && seen.size < 50; cur = up(cur)) {
+      const k = taskKey(cur)
+      if (tops.has(k)) return true
+      if (seen.has(k) || !under(cur)) return false
+      seen.add(k)
+    }
+    return false
+  }
+  const onScreen = !!live && shownKeys.has(taskKey(live)) && (
+    paneId === 'list'
+      ? rendersIn(live, new Set([...active, ...(showCompleted ? done : [])].map(taskKey)), () => true,
+        (x) => rendersUnder(x) || null)
+      : paneId === 'completed' ? rendersIn(live, new Set(completedTasks.map(taskKey)), isDone, parentOf)
+        // Flat: every parked row is a row of its own.
+        : paneId === 'parked' ? isParked(live)
+          : false)
+  // Another pane: what was open belonged to the last one, unless it holds input.
+  // Without the split (the day columns) that task then shows as the modal.
+  const lastPane = useRef(paneId)
+  useEffect(() => {
+    if (lastPane.current === paneId) return
+    lastPane.current = paneId
+    if (!unsavedRef.current) closeDetail(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paneId])
+  // The same pane, and the task has left it (ticked, parked, deleted, its list
+  // hidden): the pane goes back to empty. `onScreen` covers a tick's hold.
+  useEffect(() => {
+    // An open made after this render is judged on the next one, against its own
+    // row: `onScreen` here is the task this render was for.
+    if (detailRef.current !== detail) return
+    if (!split || !detailRef.current || unsavedRef.current || onScreen) return
+    closeDetail(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paneId, live, showCompleted, hiddenSet, split, onScreen, detailUnsaved])
+  // Where the open row sits among the rendered rows, kept while it is there, so
+  // focus can go to its neighbour once it has gone.
+  useLayoutEffect(() => {
+    if (!split || !detail) return
+    const at = paneRows().findIndex((r) => r.dataset.taskKey === detail.key)
+    if (at >= 0) openIndex.current = at
+  })
+  // After the pane closes: the same row, else the row now in its place (or the
+  // last), else the pane. Only when focus went with the pane; focus anywhere
+  // else was put there by the owner.
+  useLayoutEffect(() => {
+    const p = pendingFocus.current
+    if (detail || !p) return
+    pendingFocus.current = null
+    const now = document.activeElement
+    if (now && now !== document.body && now.isConnected) return
+    const rows = paneRows()
+    const el = rows.find((r) => r.dataset.taskKey === p.key)
+      ?? rows[p.index] ?? rows[rows.length - 1] ?? taskPaneRef.current
+    el?.focus({ preventScroll: true })
+  }, [detail])
+  // The row that is open, marked in the list, only where the list is beside it.
+  const openKey = split ? detail?.key ?? null : null
+  // The editor's "+ sub", under Field notes, where a touchscreen row shows none.
+  const canAddSub = fieldNotes && !parkedOnly && !suggestedOnly && (showCompletedPane || view === 'list')
+
   // The quick add, placed under the header (Classic) or at the foot of the
   // pane as a composer (the sidebar layout) — one element in one spot, so the
   // DOM order is the order on screen. See the matching note in TodayView.
@@ -753,7 +961,8 @@ export function TasksView({ onExpire, view, onView, sideCollapsed, onToggleSide,
   )
 
   return (
-    <div className="work">
+    <div className="work" data-split={split ? '' : undefined}
+      style={split ? splitState.style : undefined}>
       {/* The raw order, not `lists`: dragging a row here PROPPATCHes
           calendar-order onto every collection in Radicale, and the grouped
           order is an app-only view that has no business rewriting what other
@@ -787,9 +996,8 @@ export function TasksView({ onExpire, view, onView, sideCollapsed, onToggleSide,
           layout's column width: the list-shaped ones read at a measure, the
           day columns take the whole pane. An attribute, so Classic, which
           styles none of it, draws exactly what it did. */}
-      <div className="content" data-pane={showCompletedPane ? 'completed'
-        : parkedOnly ? 'parked' : suggestedOnly ? 'suggested'
-        : view === 'list' ? 'list' : 'days'}>
+      <div className="content" ref={listPaneRef} id={split ? 'tasks-list-pane' : undefined}
+        data-pane={paneId}>
         <div className="content-head">
           <span className="content-title">
             {showCompletedPane ? tr('tasks.completed')
@@ -848,7 +1056,7 @@ export function TasksView({ onExpire, view, onView, sideCollapsed, onToggleSide,
             {completedTasks.map((t) => (
               <TaskGroup key={taskKey(t)} task={t} childrenOf={completedKids} dot={dotFor(t)}
                 progressOf={progressOf} isCollapsed={isCollapsed} onCollapse={setCollapsed}
-                onToggle={tick} onRemove={remove} onOpen={setDetail} onAddSub={addSub}
+                onToggle={tick} onRemove={remove} onOpen={open} onAddSub={addSub} openKey={openKey}
                 fieldNotes={fieldNotes} subFor={subFor} onSubShown={() => setSubFor(null)} />
             ))}
           </div>
@@ -863,10 +1071,12 @@ export function TasksView({ onExpire, view, onView, sideCollapsed, onToggleSide,
                 place to pick something back up, and everything else about the
                 task is a press away in the editor. */}
             {parkedTasks.map((t) => (
-              <div className="task-row" key={taskKey(t)}>
+              <div className="task-row" key={taskKey(t)}
+                data-open={openKey === taskKey(t) ? '' : undefined}>
                 <span className="list-dot"
                   style={dotFor(t) ? { background: dotFor(t)! } : undefined} />
-                <button className="task-main" onClick={() => setDetail(t)}>
+                <button className="task-main" onClick={() => open(t)} data-task-key={taskKey(t)}
+                  aria-current={openKey === taskKey(t) ? 'true' : undefined}>
                   <span className="task-title">{t.summary}</span>
                 </button>
                 <span className="task-meta">
@@ -925,13 +1135,14 @@ export function TasksView({ onExpire, view, onView, sideCollapsed, onToggleSide,
               {active.map((t) => (
                 <TaskGroup key={taskKey(t)} task={t} childrenOf={childrenOf} dot={dotFor(t)}
                   progressOf={progressOf} isCollapsed={isCollapsed} onCollapse={setCollapsed}
-                  onToggle={tick} onRemove={remove} onOpen={setDetail} onAddSub={addSub}
+                  onToggle={tick} onRemove={remove} onOpen={open} onAddSub={addSub} openKey={openKey}
                   drag={held(t) ? undefined : reorderDrag} leaving={exitOf(t) === 'leave'}
                   fieldNotes={fieldNotes} subFor={subFor} onSubShown={() => setSubFor(null)} />
               ))}
               {active.length === 0 && taskListErrors.length === 0 && (
                 <div className="empty" aria-busy={!loaded || undefined}>
-                  {fieldNotes && loaded && (
+                  {/* One drawing on the screen: the split's empty pane has it. */}
+                  {fieldNotes && loaded && !split && (
                     <div className="view-drawing" aria-hidden="true">
                       <ViewDrawing view="tasks" day={todayKey} state={EMPTY_DAY} />
                     </div>
@@ -947,7 +1158,7 @@ export function TasksView({ onExpire, view, onView, sideCollapsed, onToggleSide,
                   {done.map((t) => (
                     <TaskGroup key={taskKey(t)} task={t} childrenOf={childrenOf} dot={dotFor(t)}
                       progressOf={progressOf} isCollapsed={isCollapsed} onCollapse={setCollapsed}
-                      onToggle={tick} onRemove={remove} onOpen={setDetail} onAddSub={addSub}
+                      onToggle={tick} onRemove={remove} onOpen={open} onAddSub={addSub} openKey={openKey}
                       fieldNotes={fieldNotes} subFor={subFor} onSubShown={() => setSubFor(null)} />
                   ))}
                 </>
@@ -978,7 +1189,7 @@ export function TasksView({ onExpire, view, onView, sideCollapsed, onToggleSide,
                   <DayColumn key={key} date={d} isToday={key === todayKey}
                     open={openOn(key)} done={showCompleted ? doneOn(key) : []}
                     overdue={key === todayKey ? overdue : []} dotOf={dotFor} exitOf={exitOf}
-                    onToggle={tick} onOpen={setDetail}
+                    onToggle={tick} onOpen={open}
                     onAdd={(summary) => addTask(defaultList, summary, key)}
                     dragActive={dragUid !== null} onDropTask={() => dropOnDay(key)}
                     onDragTask={setDragUid} fieldNotes={fieldNotes} />
@@ -989,30 +1200,149 @@ export function TasksView({ onExpire, view, onView, sideCollapsed, onToggleSide,
         )}
       </div>
 
-      {detail && (
-        <TaskModal task={detail} lists={visibleLists} defaultList={detail.list}
-          onClose={() => setDetail(null)}
+      {split && (
+        <PaneDivider id="tasks" controls="tasks-list-pane" onCommit={splitState.commit}
+          label={tr('split.resize')} />
+      )}
+      {/* A plain container, not a landmark: the task inside is labelled by its
+          own heading. Focusable so focus has somewhere to land when the task
+          closes and no row is left to take it. */}
+      {split && (
+        <div className="task-pane" tabIndex={-1} ref={taskPaneRef}>
+          {detail && shown ? (
+            <TaskPane key={detail.key} task={shown} lists={visibleLists} defaultList={shown.list}
+              draft={draftRef.current.get(detail.key)}
+              onDraft={(d) => draftRef.current.set(detail.key, d)}
+              rebase={rebase} onUnsaved={reportUnsaved}
+              busy={saving === detail.key}
+              onLayer={(id) => { paneLayer.current = id }}
+              lastFocused={lastFocusedInPane}
+              onClose={() => closeDetail(true)}
+              // Save leaves the pane open on the task, so the form takes the
+              // saved row as its baseline once the write has landed. A failure
+              // leaves the old baseline, so the next Save sends it all again. A
+              // move follows the task to its new list; won't-do takes the row
+              // off the list, so the pane closes with it. While the write is in
+              // flight the form is read-only and a row clicked is ignored.
+              //
+              // A reminder-only edit has nothing to PATCH, and an empty PATCH
+              // would PUT the task back unchanged: its own write is the save.
+              onSave={(patch, moveTo) => {
+                const t = shown
+                const key = detail.key
+                const token = ++saveSeq.current
+                const reminder = reminderWrite.current
+                reminderWrite.current = null
+                savingRef.current = token
+                latestFor.current.set(key, token)
+                setSaving(key)
+                void (async () => {
+                  try {
+                    let ok = true
+                    if (Object.keys(patch).length > 0) ok = await saveDetail(t, patch)
+                    let now = key
+                    if (ok && moveTo) {
+                      ok = await moveTask(t, moveTo)
+                      if (ok && detailRef.current?.key === key) {
+                        now = taskKey({ ...t, list: moveTo })
+                        // The form remounts under the new key (the modal, if
+                        // the window narrowed meanwhile), so what is typed
+                        // goes with it. A move onto the list it is in keeps
+                        // the key, and the draft with it.
+                        if (now !== key) {
+                          const d = draftRef.current.get(key)
+                          if (d) draftRef.current.set(now, d)
+                          draftRef.current.delete(key)
+                        }
+                        const next = { key: now, snap: t }
+                        detailRef.current = next
+                        setDetail(next)
+                      }
+                    }
+                    if (!ok) return
+                    // The rebase reads the row, which has the reminder once its
+                    // own write has landed. One that failed is back on the row
+                    // as it was, and the rebase keeps it typed, for a retry.
+                    if (reminder) await reminder
+                    // The pane sends what is left of the draft again from its
+                    // rebase. With the modal showing (the window narrowed
+                    // meanwhile) the draft stays, for the pane it hands back
+                    // to, and the modal's own rebase writes the rebased one.
+                    if (splitRef.current) {
+                      draftRef.current.delete(key)
+                      draftRef.current.delete(now)
+                    }
+                    if (patch.status === 'CANCELLED') closeDetail(true, key)
+                    else if (detailRef.current?.key === now && latestFor.current.get(key) === token) {
+                      setRebase((r) => r + 1)
+                    }
+                  } finally {
+                    // Only this save's: a newer one keeps its own.
+                    if (savingRef.current === token) {
+                      savingRef.current = null
+                      setSaving(null)
+                    }
+                  }
+                })()
+              }}
+              onReminderChange={(m) => { reminderWrite.current = setReminder(shown, m) }}
+              onPark={(next) => { void park(shown, next); closeDetail(true) }}
+              // Moves nothing but a line on the form, and the form reads the
+              // live row, so it stays open and needs no patching.
+              onForgetOriginalDue={() => { void forgetOriginalDue(shown) }}
+              onDeadlineMoved={(moved) => { void setDeadlineMoved(shown, moved) }}
+              onDelete={() => { remove(shown); closeDetail(true) }}
+              onAddSub={canAddSub
+                ? () => { const k = detail.key; closeDetail(false); setSubFor(k) } : undefined} />
+          ) : (
+            <div className="task-pane-blank">
+              {fieldNotes && (
+                <div className="view-drawing task-pane-drawing" aria-hidden="true">
+                  <ViewDrawing view="tasks" day={todayKey} state={EMPTY_DAY} />
+                </div>
+              )}
+              <Hint as="p" className="hintline task-pane-empty">{tr('tasks.pane.empty')}</Hint>
+            </div>
+          )}
+        </div>
+      )}
+
+      {!split && detail && shown && (
+        <TaskModal key={detail.key} task={shown} lists={visibleLists} defaultList={shown.list}
+          draft={draftRef.current.get(detail.key)}
+          onDraft={(d) => draftRef.current.set(detail.key, d)}
+          // A pane save that lands after the window narrowed rebases this form
+          // instead, and its draft then carries the saved row for the pane.
+          rebase={rebase}
+          onUnsaved={reportUnsaved}
+          onClose={() => closeDetail(false)}
           onCreate={() => {}}
           // A new list is a move after the edit, never inside it: the PATCH
           // has to land on the list the task is in, and the move takes the
           // edited task across. An edit that changes nothing else sends no
-          // PATCH, which would only PUT the task back unchanged.
+          // PATCH, which would only PUT the task back unchanged; nor does one
+          // that changes only the reminder, which has its own write.
           //
           // A failed PATCH stops the move, so one Save is never half-applied.
           onSave={(patch, moveTo) => {
+            const t = shown
+            if (Object.keys(patch).length === 0 && !moveTo) {
+              closeDetail(false)
+              return
+            }
             void (async () => {
               if (!moveTo || Object.keys(patch).length > 0) {
-                if (!(await saveDetail(detail, patch)) || !moveTo) return
+                if (!(await saveDetail(t, patch)) || !moveTo) return
               }
-              await moveTask(detail, moveTo!)
+              await moveTask(t, moveTo!)
             })()
-            setDetail(null)
+            closeDetail(false)
           }}
-          onReminderChange={(m) => { void setReminder(detail, m) }}
+          onReminderChange={(m) => { void setReminder(shown, m) }}
           // Closes after either. Both answers take the row out of the pane
           // behind the modal, so leaving it open would show the editor for
           // something no longer on screen.
-          onPark={(next) => { void park(detail, next); setDetail(null) }}
+          onPark={(next) => { void park(shown, next); closeDetail(false) }}
           // Does NOT close, unlike the two above, and the difference is the
           // row: parking and deleting take it out of the pane behind the
           // modal, so an editor left open would be showing something that is
@@ -1020,26 +1350,17 @@ export function TasksView({ onExpire, view, onView, sideCollapsed, onToggleSide,
           // it takes one line off this form — and closing the whole editor
           // over it would throw away any unsaved edit in the fields above.
           //
-          // The snapshot is patched to match what was just sent, because
-          // `detail` is a copy taken when the row was opened and nothing
-          // refreshes it while the modal is up. Same pair, same values, as the
-          // optimistic paint in `data.tsx`.
-          onForgetOriginalDue={() => {
-            void forgetOriginalDue(detail)
-            setDetail({ ...detail, original_due: null, original_due_is_date: false,
-              original_due_moved: false })
-          }}
-          // Stays open for the reason Clear does, and patches the snapshot for
-          // the same one: the answer moves nothing but a line on this form.
-          onDeadlineMoved={(moved) => {
-            void setDeadlineMoved(detail, moved)
-            setDetail({ ...detail, original_due_moved: moved })
-          }}
-          onDelete={() => { remove(detail); setDetail(null) }}
+          // The form is handed the live row, which the write paints at once
+          // (`data.tsx`), so there is no copy here to patch.
+          onForgetOriginalDue={() => { void forgetOriginalDue(shown) }}
+          // Stays open for the reason Clear does: the answer moves nothing but
+          // a line on this form.
+          onDeadlineMoved={(moved) => { void setDeadlineMoved(shown, moved) }}
+          onDelete={() => { remove(shown); closeDetail(false) }}
           // Field notes: on a touchscreen the rows show no tools, so the editor
           // carries "+ sub". It closes, then opens the row's own inline field.
-          onAddSub={fieldNotes && !parkedOnly && !suggestedOnly && (showCompletedPane || view === 'list')
-            ? () => { const k = taskKey(detail); setDetail(null); setSubFor(k) } : undefined}
+          onAddSub={canAddSub
+            ? () => { const k = detail.key; closeDetail(false); setSubFor(k) } : undefined}
           onMultiple={() => {}} />
       )}
 
@@ -1078,7 +1399,7 @@ const MAX_INDENT = 6
  */
 function TaskGroup({ task, childrenOf, dot, progressOf, depth = 0, seen, group = '',
   isCollapsed, onCollapse, onToggle, onRemove, onOpen, onAddSub, drag, leaving = false,
-  fieldNotes, subFor, onSubShown }: {
+  fieldNotes, subFor, onSubShown, openKey }: {
   task: Task
   childrenOf: (t: Task) => Task[]
   dot?: string | null
@@ -1115,6 +1436,8 @@ function TaskGroup({ task, childrenOf, dot, progressOf, depth = 0, seen, group =
    *  row opens its inline field and calls `onSubShown`. */
   subFor?: string | null
   onSubShown?: () => void
+  /** The `taskKey` of the task open in the split's pane, whose row is marked. */
+  openKey?: string | null
 }) {
   const tr = useT()
   const [adding, setAdding] = useState(false)
@@ -1221,6 +1544,7 @@ function TaskGroup({ task, childrenOf, dot, progressOf, depth = 0, seen, group =
         onCollapse={(next) => onCollapse(task, next)}
         onToggle={onToggle} onRemove={onRemove} onOpen={onOpen}
         onAddSub={() => { onCollapse(task, false); setAdding(true) }}
+        open={!!openKey && openKey === taskKey(task)}
         fieldNotes={fieldNotes} />
       {!folded && kids.map((k) => (
         <TaskGroup key={taskKey(k)} task={k} childrenOf={childrenOf} dot={dot}
@@ -1231,7 +1555,7 @@ function TaskGroup({ task, childrenOf, dot, progressOf, depth = 0, seen, group =
           drag={drag} group={taskKey(task)}
           isCollapsed={isCollapsed} onCollapse={onCollapse}
           onToggle={onToggle} onRemove={onRemove} onOpen={onOpen} onAddSub={onAddSub}
-          fieldNotes={fieldNotes} subFor={subFor} onSubShown={onSubShown} />
+          fieldNotes={fieldNotes} subFor={subFor} onSubShown={onSubShown} openKey={openKey} />
       ))}
       {!folded && adding && (
         <div className="task" style={indentStyle(indent + 1)}>
@@ -1426,7 +1750,7 @@ function DayCard({ task, showDate, dot, exit, onToggle, onOpen, onDrag, fieldNot
 }
 
 function TaskRow({ task, depth = 0, dot, progress, collapsed, onCollapse,
-  onToggle, onRemove, onOpen, onAddSub, fieldNotes }: {
+  onToggle, onRemove, onOpen, onAddSub, open = false, fieldNotes }: {
   task: Task
   /** Depth in the tree; 0 is a top-level row. Drives the indent only. */
   depth?: number
@@ -1438,6 +1762,8 @@ function TaskRow({ task, depth = 0, dot, progress, collapsed, onCollapse,
   onCollapse?: (next: boolean) => void
   onToggle: (t: Task) => void; onRemove: (t: Task) => void
   onOpen: (t: Task) => void; onAddSub?: () => void
+  /** Open in the split's pane beside the list. */
+  open?: boolean
   fieldNotes: boolean
 }) {
   const { locale, t: tr } = useI18n()
@@ -1447,7 +1773,7 @@ function TaskRow({ task, depth = 0, dot, progress, collapsed, onCollapse,
   const tf = useTimeFormat()
   return (
     <div className={`task ${depth > 0 ? 'sub' : ''} ${task.completed || task.cancelled ? 'done' : ''}`}
-      data-pri={priTier(pri)} style={indentStyle(depth)}>
+      data-pri={priTier(pri)} data-open={open ? '' : undefined} style={indentStyle(depth)}>
       <div className={`pri-bar ${priClass}`} />
       {/* The twisty holds its column whether or not the row has children, so a
           tree of mixed rows keeps one straight edge down the left. */}
@@ -1472,7 +1798,10 @@ function TaskRow({ task, depth = 0, dot, progress, collapsed, onCollapse,
           undated task this row is the only place in the app it can be opened
           from at all. The closed month-grid finding named `.task-body` as the
           same shape; its fix stopped at the calendar. */}
+      {/* `data-task-key` is how focus finds this row again after the split's
+          pane closes. */}
       <div className="task-body" style={{ cursor: 'pointer' }} role="button" tabIndex={0}
+        data-task-key={taskKey(task)} aria-current={open ? 'true' : undefined}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' && e.key !== ' ') return
           e.preventDefault()

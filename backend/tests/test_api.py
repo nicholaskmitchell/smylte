@@ -651,6 +651,19 @@ def test_settings_layout_sync(client):
     assert client.get("/api/settings").json().get("theme") != "dark"
 
 
+def test_settings_today_wide_sync(client):
+    # Absent means the split, so an account that never chose has no key at
+    # all. Only the two arrangements the client can draw are accepted.
+    assert "today_wide" not in client.get("/api/settings").json()
+    r = client.put("/api/settings", json={"today_wide": "centred"})
+    assert r.status_code == 200 and r.json()["today_wide"] == "centred"
+    assert client.get("/api/settings").json()["today_wide"] == "centred"
+    assert client.put("/api/settings", json={"today_wide": "split"}).json()[
+        "today_wide"] == "split"
+    assert client.get("/api/settings").json()["today_wide"] == "split"
+    assert client.put("/api/settings", json={"today_wide": "left"}).status_code == 422
+
+
 def test_settings_task_grouping_sync(client):
     # hidden_lists, task_groups, and collapsed_groups must survive the HTTP
     # round-trip — the model has to accept and re-emit each key (a store test

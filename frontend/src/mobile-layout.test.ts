@@ -412,8 +412,9 @@ describe('the Today header the phone rules aim at', () => {
     // are the classes its fixture copies; a renamed one would leave it measuring
     // markup the app no longer renders.
     const today = read('src/components/TodayView.tsx')
-    for (const cls of ['content today-pane', 'content-head today-head fn-head', 'fn-date', 'fn-drawing',
-      'fn-list-head', 'scroll', 'today-cols', 'today-main', 'today-side', 'composer-foot']) {
+    for (const cls of ['work today-work', 'content today-pane', 'content-head today-head fn-head',
+      'fn-date', 'fn-drawing', 'fn-list-head', 'scroll', 'today-cols', 'today-main', 'today-side',
+      'composer-foot']) {
       expect(today, `TodayView lost className="${cls}"`).toContain(`className="${cls}"`)
     }
     expect(read('src/components/FocusCard.tsx'), 'FocusCard lost className="focus-card"')

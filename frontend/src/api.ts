@@ -7,7 +7,7 @@
 import type { Appearance } from './appearance'
 import type { Language } from './lang'
 import type { CalendarFit } from './calendar'
-import type { Layout } from './layout'
+import type { Layout, TodayWide } from './layout'
 import type { DashboardModule } from './dashboard'
 import type { Tab, TabStart } from './tabs'
 import type { TimeFormat } from './time'
@@ -1059,6 +1059,7 @@ export interface Settings {
   last_tab?: Tab                   // where the user left off; only written while start_tab is 'last'
   tasks_view?: TasksViewMode
   layout?: Layout                  // the app's frame; absent means 'sidebar' (see layout.ts)
+  today_wide?: TodayWide           // how Today uses a wide window; absent means 'split' (see layout.ts)
   sidebar_collapsed?: boolean      // whichever sidebar the layout draws
   hidden_calendars?: string[]      // calendar ids hidden in the calendar view
   archived_calendars?: string[]    // calendar ids archived (hidden + listed in settings, restorable)
@@ -1815,6 +1816,16 @@ const _SSE_MAX_BACKOFF_MS = 30_000
 // Consecutive hard failures before the loop asks whether the session is alive.
 const _SSE_PROBE_AFTER = 3
 
+/** The unsubscribe, which is also the handle a wake reaches the stream through. */
+export type Subscription = (() => void) & {
+  /** Drop the stream and open a new one now, without backoff, as a drop: the
+   *  new stream's `onopen` then reports `'reconnect'`. For a stream that may be
+   *  half-open — after the machine slept, the TCP connection can be dead while
+   *  readyState still says OPEN, and such a stream never fires `onerror`, so
+   *  nothing else would ever notice. */
+  kick: () => void
+}
+
 /**
  * @param onExpire called once the session is established to be GONE, so the app
  *   can route to the login card the way every other 401 does.
@@ -1831,7 +1842,7 @@ const _SSE_PROBE_AFTER = 3
  */
 export function subscribe(
   onChange: (type: string) => void, onExpire?: () => void,
-): () => void {
+): Subscription {
   let es: EventSource | null = null
   let retry: ReturnType<typeof setTimeout> | undefined
   let attempts = 0
@@ -1904,9 +1915,18 @@ export function subscribe(
   }
 
   open()
-  return () => {
+  const unsubscribe = () => {
     stopped = true
     clearTimeout(retry)
     es?.close()
   }
+  const kick = () => {
+    if (stopped) return
+    clearTimeout(retry)
+    es?.close()
+    es = null
+    missed = true
+    open()
+  }
+  return Object.assign(unsubscribe, { kick })
 }

@@ -72,3 +72,43 @@ export function readCachedSidebarCollapsed(): boolean | null {
     return raw === '1' ? true : raw === '0' ? false : null
   } catch { return null }
 }
+
+// How Today uses a wide window under the sidebar layout: `split` puts the day
+// and the calendar side by side with a divider, `centred` keeps the day and
+// its calendar strip as two columns centred in the window, as before the split. Separate
+// from `Layout` because it changes nothing about the frame, only Today.
+// SettingsPatch.today_wide has a Literal of its own, so a token added here has
+// to be accepted there first.
+export type TodayWide = 'split' | 'centred'
+
+/** What an account that never chose gets — the settings blob has no key. */
+export const DEFAULT_TODAY_WIDE: TodayWide = 'split'
+
+export function isTodayWide(v: unknown): v is TodayWide {
+  return v === 'split' || v === 'centred'
+}
+
+/** The settings row cycles, like the layout. */
+export function nextTodayWide(w: TodayWide): TodayWide {
+  return w === 'split' ? 'centred' : 'split'
+}
+
+// Catalogue KEYS, not text — see `timeFormatKey` in time.ts.
+export function todayWideKey(w: TodayWide): string {
+  return w === 'split' ? 'todayWide.split' : 'todayWide.centred'
+}
+
+// The boot cache, for the reason the layout's has: Today's first frame drawn
+// in the wrong arrangement and then swapped moves the whole page.
+export const TODAY_WIDE_KEY = 'smylte-today-wide'
+
+export function cacheTodayWide(w: TodayWide): void {
+  try { localStorage.setItem(TODAY_WIDE_KEY, w) } catch { /* private mode / quota */ }
+}
+
+export function readCachedTodayWide(): TodayWide | null {
+  try {
+    const raw = localStorage.getItem(TODAY_WIDE_KEY)
+    return isTodayWide(raw) ? raw : null
+  } catch { return null }
+}

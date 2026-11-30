@@ -331,9 +331,10 @@ function FollowsStep({ day, unfinished, titleOf, decided, onRoll, onDrop }: {
       )}
       <ul className="today-list">
         {unfinished.map((e) => {
-          // `titleOf` is empty only in the instant before the tasks land, and a
-          // blank row on the one screen whose job is deciding about rows is
-          // worse than a placeholder. It is never what a loaded day shows.
+          // `titleOf` is empty before the tasks land, while the app asks the
+          // server once more about a task it cannot find, and for as long as
+          // the task's list fails to load; a blank row on the one screen whose
+          // job is deciding about rows is worse than a placeholder.
           const name = titleOf(e) || tr('shut.thisTask')
           return (
             <li key={e.entry_id} className="today-row shut-row">

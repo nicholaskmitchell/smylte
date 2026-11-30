@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { DEFAULT_FOCUS } from '../focus'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createRef } from 'react'
 import { SettingsMenu } from './SettingsMenu'
@@ -579,6 +579,43 @@ describe('<SettingsMenu> planning the work you answer with today', () => {
 
 // ── tidied: blurbs, defaults, folds ─────────────────────────────────────────
 
+describe('<SettingsMenu> how Today uses a wide window', () => {
+  beforeEach(() => stubMatchMedia(false))
+  const row = () => within(panel()).queryByRole('button', { name: /the row's button name/ })
+
+  it('shows the row under the sidebar layout, naming the current value', async () => {
+    show({ todayWide: 'centred', onToggleTodayWide: vi.fn() })
+    await userEvent.click(nav('Appearance'))
+    expect(row()).toHaveTextContent("Today's two columns (the day and its calendar) centred on a wide window")
+  })
+
+  it('reads an unset value as the split', async () => {
+    show({ onToggleTodayWide: vi.fn() })
+    await userEvent.click(nav('Appearance'))
+    expect(row()).toHaveTextContent('the day and the calendar side by side')
+  })
+
+  it('is absent under Classic, which has no split', async () => {
+    show({ layout: 'classic', todayWide: 'split', onToggleTodayWide: vi.fn() })
+    await userEvent.click(nav('Appearance'))
+    expect(row()).toBeNull()
+  })
+
+  it('is absent without its toggle', async () => {
+    show({ todayWide: 'split' })
+    await userEvent.click(nav('Appearance'))
+    expect(row()).toBeNull()
+  })
+
+  it('calls the toggle when pressed', async () => {
+    const onToggleTodayWide = vi.fn()
+    show({ todayWide: 'split', onToggleTodayWide })
+    await userEvent.click(nav('Appearance'))
+    await userEvent.click(row()!)
+    expect(onToggleTodayWide).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('<SettingsMenu> tidied', () => {
   it('describes every section in a line, under its name on a phone', () => {
     stubMatchMedia(true)
@@ -601,6 +638,15 @@ describe('<SettingsMenu> tidied', () => {
     expect(within(panel()).getByText(/How times are written.*Default: 12-hour\./)).toBeInTheDocument()
     await userEvent.click(nav('Appearance'))
     expect(within(panel()).getByText(/Default: Sidebar\./)).toBeInTheDocument()
+    // Explicit props, since the row only shows with its toggle. The row is
+    // asserted first, so the hint's absence cannot be the row's.
+    cleanup()
+    show({ todayWide: 'split', onToggleTodayWide: vi.fn() })
+    await userEvent.click(nav('Appearance'))
+    expect(within(panel()).getByRole('button', { name: /the row's button name/ })).toBeInTheDocument()
+    expect(within(panel()).getByText(
+      /hint saying what split and centred do.*Default: \[placeholder: value name, the day and the calendar side by side\]\./,
+    )).toBeInTheDocument()
     expect(within(panel()).getByText(/Light or dark.*Default: Light\./)).toBeInTheDocument()
     await userEvent.click(nav('Tasks'))
     expect(within(panel()).getByText(/finished\. Default: Hidden\./)).toBeInTheDocument()

@@ -18,6 +18,13 @@ Replace a placeholder by editing its key in `frontend/src/i18n/en.ts` and
 | Settings → Displays, previews | The label of the switch that picks which face the previews draw | `dev.face` |
 | Settings → Displays, previews | The switch's option for the wall display's face | `dev.face.wall` |
 | Settings → Displays, previews | The switch's option for the desk unit's face | `dev.face.desk` |
+| Tasks, wide window, divider | The accessible name of the handle that resizes the two panes (Today's split uses it too) | `split.resize` |
+| Tasks, wide window, right pane | The one short line in the empty right pane when no task is open (shown under the presets; Field notes draws a picture instead) | `tasks.pane.empty` |
+| Settings → Appearance | The label of the row for how Today uses a wide window | `settings.todayWide` |
+| Settings → Appearance | That row's button name; it must contain both value words, like "Sidebar or classic layout" | `settings.todayWide.aria` |
+| Settings → Appearance | The line under that row, saying what split and centred do on a wide window (removed under Field notes only) | `settings.todayWide.hint` |
+| Settings → Appearance | The row's value: the day and the calendar side by side | `todayWide.split` |
+| Settings → Appearance | The row's value: Today's two columns (the day and its calendar) centred on a wide window | `todayWide.centred` |
 
 ## Changed for Signal
 

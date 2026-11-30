@@ -2240,6 +2240,11 @@ describe('<TasksView> parked work', () => {
     await user.click(await screen.findByText('Renew the passport'))
 
     expect(screen.getByText(/Originally due/)).toBeInTheDocument()
+    // The row the server answers with: the editor reads the live row, and a
+    // write that answers nothing is a failure, which puts the line back.
+    m.forgetOriginalDue.mockResolvedValue(task({
+      uid: 'passport', summary: 'Renew the passport', due: '2026-10-02',
+    }))
     await user.click(screen.getByRole('button', { name: 'Clear' }))
     expect(m.forgetOriginalDue).toHaveBeenCalledWith('l1', 'passport')
     expect(screen.getByRole('dialog', { name: 'Task' })).toBeInTheDocument()

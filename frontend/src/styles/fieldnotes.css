@@ -392,6 +392,9 @@
 [data-surface="app"] .today-pane > .composer-foot {
   position: sticky; bottom: 0; z-index: 2; background: var(--bg);
 }
+/* The split's calendar pane (layout.css): a little more room above its first
+   label under this design. */
+[data-surface="app"] .shell[data-layout="sidebar"] .today-work[data-split] > .today-cal { padding-top: 28px; }
 /* The ⋯ menu hangs from its own button. Under Field notes the button is on the
    Today line, not in .today-head, which is what app.css positions the menu
    against; so on a phone, and under the Classic layout at any width, nothing
@@ -555,6 +558,10 @@
 [data-surface="app"] .view-drawing .day-drawing { width: 112px; height: 140px; flex: none; }
 [data-surface="app"] .empty .view-drawing,
 [data-surface="app"] .agenda-empty .view-drawing { margin: 4px auto 14px; }
+/* The Tasks split's empty pane (layout.css): the pane is the whole empty state,
+   so its drawing is larger than a list's. */
+[data-surface="app"] .task-pane-drawing .day-drawing { width: 192px; height: 240px; }
+[data-surface="app"] .task-pane-drawing { min-height: 240px; }
 /* Desktop: the foot of the section column, where it has room; hidden when it would not fit. */
 [data-surface="app"] .set-nav-drawing { margin-top: auto; padding-top: 16px; }
 @media (max-height: 759px) { [data-surface="app"] .settings-menu:not(.set-sheet) .set-nav-drawing { display: none; } }
@@ -592,7 +599,7 @@
 /* The adds were dashed: their edge, when it shows, is the same solid one. */
 [data-surface="app"] :is(.col-add, .sched-add-range, .bulk-add-row) { border-style: solid; }
 @media (hover: hover) {
-  [data-surface="app"] :is(.btn.ghost, .menu-toggle, .content-head > .view-tab, .slot-btn, .booking-day, .habit-day, .col-add, .sched-add-range, .bulk-add-row):not(:disabled):hover {
+  [data-surface="app"] :is(.btn.ghost, .menu-toggle, .content-head > .view-tab, .slot-btn, .booking-day, .habit-day, .col-add, .sched-add-range, .bulk-add-row):not(:disabled, [aria-disabled="true"]):hover {
     background-color: var(--ctl-face); border-color: var(--edge-control); color: var(--fg);
   }
 }
@@ -748,7 +755,7 @@
   background: none; border-color: transparent; color: var(--fg-muted);
 }
 @media (hover: hover) {
-  [data-surface="app"] .btn.today-menu-btn:has(> .icon-ink):not(:disabled):hover { background: var(--ctl-face); border-color: transparent; color: var(--fg); }
+  [data-surface="app"] .btn.today-menu-btn:has(> .icon-ink):not(:disabled, [aria-disabled="true"]):hover { background: var(--ctl-face); border-color: transparent; color: var(--fg); }
 }
 [data-surface="app"] .btn.today-menu-btn:has(> .icon-ink):active { background: var(--ctl-face); border-color: transparent; }
 /* Dense rows keep their 32px squares, with an 18px icon. */
@@ -816,7 +823,7 @@
    the highlighter. */
 [data-surface="app"] .focus-pin > .icon-ink { width: 18px; height: 18px; }
 [data-surface="app"] .focus-head > .btn.focus-pin:has(> .icon-ink) { padding: 0 5px; align-self: stretch; }
-[data-surface="app"] .btn.ghost.focus-pin[aria-pressed="true"]:not(:disabled) { background-color: var(--ctl-on); color: var(--fg); }
+[data-surface="app"] .btn.ghost.focus-pin[aria-pressed="true"]:not(:disabled, [aria-disabled="true"]) { background-color: var(--ctl-on); color: var(--fg); }
 @media (max-width: 720px) {
   /* 18px in a phone's rows: the drawer's group heads and lists, and Today's
      and the plan's add and remove, each in the box it had. */

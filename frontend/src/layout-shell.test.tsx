@@ -9,7 +9,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from './App'
 import { api, subscribe, HttpError, type List } from './api'
-import { LAYOUT_KEY, SIDEBAR_COLLAPSED_KEY } from './layout'
+import { LAYOUT_KEY, SIDEBAR_COLLAPSED_KEY, TODAY_WIDE_KEY } from './layout'
 import { setBreakpoint } from './test/setup'
 
 vi.mock('./api', async (importOriginal) => {
@@ -361,5 +361,64 @@ describe('switching', () => {
     expect(field.isConnected).toBe(true)
     expect(field).toHaveValue('buy milk')
     expect(localStorage.getItem(LAYOUT_KEY), 'the next load draws it').toBe('classic')
+  })
+})
+
+describe('how Today uses a wide window', () => {
+  const row = () => screen.getByRole('button', { name: /the row's button name/ })
+
+  async function openAppearance() {
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Appearance' }))
+  }
+
+  it('writes the choice, caches it and keeps settings open', async () => {
+    render(<App />)
+    await openAppearance()
+    expect(row()).toHaveTextContent('the day and the calendar side by side')
+    await userEvent.click(row())
+    expect(m.putSettings).toHaveBeenCalledWith({ today_wide: 'centred' })
+    expect(localStorage.getItem(TODAY_WIDE_KEY)).toBe('centred')
+    expect(row()).toHaveTextContent("Today's two columns (the day and its calendar) centred on a wide window")
+    await userEvent.click(row())
+    expect(m.putSettings).toHaveBeenLastCalledWith({ today_wide: 'split' })
+    expect(localStorage.getItem(TODAY_WIDE_KEY)).toBe('split')
+  })
+
+  it('applies every read, and reads an absent key as the split', async () => {
+    m.getSettings.mockResolvedValue({ today_wide: 'centred' })
+    render(<App />)
+    await openAppearance()
+    await waitFor(() => expect(row()).toHaveTextContent("Today's two columns (the day and its calendar) centred on a wide window"))
+    expect(localStorage.getItem(TODAY_WIDE_KEY)).toBe('centred')
+
+    // Another device cleared it: the next read applies the default rather
+    // than keeping what was here, since the cache is per browser.
+    await waitFor(() => expect(subscribe).toHaveBeenCalled())
+    m.getSettings.mockResolvedValue({})
+    await act(async () => {
+      vi.mocked(subscribe).mock.calls[0][0]('settings_updated')
+      await new Promise((r) => setTimeout(r, 400))
+    })
+    await waitFor(() => expect(m.getSettings).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(row()).toHaveTextContent('the day and the calendar side by side'))
+    expect(localStorage.getItem(TODAY_WIDE_KEY)).toBe('split')
+  })
+
+  it('paints from the boot cache before the account has answered', async () => {
+    localStorage.setItem(TODAY_WIDE_KEY, 'centred')
+    m.getSettings.mockReturnValue(new Promise(() => {}))
+    render(<App />)
+    await openAppearance()
+    expect(row()).toHaveTextContent("Today's two columns (the day and its calendar) centred on a wide window")
+  })
+
+  it('has no row under Classic', async () => {
+    m.getSettings.mockResolvedValue({ layout: 'classic' })
+    render(<App />)
+    await waitFor(() => expect(document.querySelector('.topbar')).not.toBeNull())
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Appearance' }))
+    expect(screen.queryByRole('button', { name: /the row's button name/ })).toBeNull()
   })
 })

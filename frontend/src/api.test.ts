@@ -174,6 +174,28 @@ describe('subscribe (SSE)', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('kick() reopens the stream at once and reports a reconnect', async () => {
+    // After a sleep the stream can be half-open: readyState still OPEN, the
+    // connection dead, and no `onerror` ever. A wake reopens it by hand, and
+    // the new stream's open stands in for the events lost meanwhile.
+    vi.useFakeTimers()
+    try {
+      await withFakeES(async (ES) => {
+        const onChange = vi.fn()
+        const stop = subscribe(onChange)
+        ES.instances[0].accept()
+
+        stop.kick()
+        expect(ES.instances[0].closed).toBe(true)
+        expect(ES.instances).toHaveLength(2)             // no backoff to wait out
+        ES.instances[1].accept()
+        expect(onChange).toHaveBeenCalledTimes(1)
+        expect(onChange).toHaveBeenCalledWith('reconnect')
+        stop()
+      })
+    } finally { vi.useRealTimers() }
+  })
+
   it('fires on a change frame but not on hello or a keepalive', async () => {
     await withFakeES(async (ES) => {
       const onChange = vi.fn()

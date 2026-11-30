@@ -2479,7 +2479,7 @@ main.share { max-width: 680px; margin: 0 auto; display: flex; flex-direction: co
    Horizontal is `var(--gutter)` everywhere, with no exceptions. Four blocks
    had their own idea about it and each one broke the single left edge this
    screen is read down. */
-.today-pane .section-label { padding: 9px var(--gutter) 3px; }
+.today-pane .section-label, .today-cal .section-label { padding: 9px var(--gutter) 3px; }
 .today-pane .scroll { padding-top: 2px; }
 .today-head { padding: 11px var(--gutter) 9px; }
 /* What `.today-menu` is absolutely positioned against. On the header rather

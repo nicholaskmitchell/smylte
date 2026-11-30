@@ -11,7 +11,7 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useIsMobile } from './hooks'
-import type { Layout } from './layout'
+import type { Layout, TodayWide } from './layout'
 
 export interface Shell {
   layout: Layout
@@ -22,6 +22,9 @@ export interface Shell {
   /** The app sidebar is folded to its rail. Under Classic this is the same
    *  account flag the per-view sidebars read. */
   navCollapsed: boolean
+  /** How Today uses a wide window. Optional, so a provider that never heard
+   *  of it is still valid; readers use `todayWide ?? DEFAULT_TODAY_WIDE`. */
+  todayWide?: TodayWide
 }
 
 // Classic is the default for a reason, not for convenience: a view rendered

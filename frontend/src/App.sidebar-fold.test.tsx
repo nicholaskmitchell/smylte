@@ -48,7 +48,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   history.replaceState(null, '', '/')
   localStorage.clear()
-  vi.mocked(subscribe).mockImplementation((cb) => { emit = cb; return () => {} })
+  vi.mocked(subscribe).mockImplementation((cb) => {
+    emit = cb
+    return Object.assign(() => {}, { kick: () => {} })
+  })
   m.me.mockResolvedValue({ authenticated: true, user: 'alice' })
   m.putSettings.mockResolvedValue({})
   m.lists.mockResolvedValue([work])

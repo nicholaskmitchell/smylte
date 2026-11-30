@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  DEFAULT_LAYOUT, LAYOUTS, LAYOUT_KEY, SIDEBAR_COLLAPSED_KEY, cacheLayout,
+  DEFAULT_LAYOUT, DEFAULT_TODAY_WIDE, LAYOUTS, TODAY_WIDE_KEY, cacheTodayWide, isTodayWide,
+  nextTodayWide, readCachedTodayWide, todayWideKey, LAYOUT_KEY, SIDEBAR_COLLAPSED_KEY, cacheLayout,
   cacheSidebarCollapsed, isLayout, layoutKey, nextLayout, readCachedLayout,
   readCachedSidebarCollapsed,
 } from './layout'
@@ -85,5 +86,50 @@ describe('the fold\'s boot cache', () => {
   it('ignores a value it did not write', () => {
     localStorage.setItem(SIDEBAR_COLLAPSED_KEY, 'true')
     expect(readCachedSidebarCollapsed()).toBeNull()
+  })
+})
+
+describe('how Today uses a wide window', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('opens on the split', () => {
+    // An account that never chose has no `today_wide` key at all.
+    expect(DEFAULT_TODAY_WIDE).toBe('split')
+  })
+
+  it('knows exactly the two values the backend accepts', () => {
+    // SettingsPatch.today_wide is Literal["split", "centred"].
+    for (const v of ['split', 'centred']) expect(isTodayWide(v)).toBe(true)
+    for (const v of ['', 'left', 'Split', null, undefined, 0, {}, ['split']]) {
+      expect(isTodayWide(v)).toBe(false)
+    }
+  })
+
+  it('cycles between the two', () => {
+    expect(nextTodayWide('split')).toBe('centred')
+    expect(nextTodayWide('centred')).toBe('split')
+  })
+
+  it('names each value in both catalogues', () => {
+    for (const lang of ['en', 'de'] as const) {
+      for (const w of ['split', 'centred'] as const) {
+        const name = translate(lang, todayWideKey(w))
+        expect(name).not.toBe(todayWideKey(w))
+        expect(name.length).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('round-trips both values through the boot cache', () => {
+    expect(readCachedTodayWide()).toBeNull()
+    cacheTodayWide('centred')
+    expect(readCachedTodayWide()).toBe('centred')
+    cacheTodayWide('split')
+    expect(readCachedTodayWide()).toBe('split')
+  })
+
+  it('ignores a cached value it did not write', () => {
+    localStorage.setItem(TODAY_WIDE_KEY, 'left')
+    expect(readCachedTodayWide()).toBeNull()
   })
 })

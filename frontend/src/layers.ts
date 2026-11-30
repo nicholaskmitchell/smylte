@@ -8,7 +8,10 @@
 // Back asks before it throws input away. An edge swipe is far more often an
 // accident than Escape, and the usual sequence is one Back that closes the
 // keyboard and a second that would close the form. A layer that says it holds
-// unsaved input gets "Discard changes?" (DiscardPrompt) instead.
+// unsaved input gets "Discard changes?" (DiscardPrompt) instead. Back is not the
+// only way to that question: `askDiscard` opens it for a desktop entry, such as
+// switching tasks in the Tasks split, which throws input away without closing a
+// layer.
 //
 // Back waits while a layer's write is in flight. Discard cannot recall a write
 // that has gone, and a write that then fails puts its input back for a retry,
@@ -149,13 +152,15 @@ function giveBack(closed: Entry): void {
  * `tabIndex={-1}`. Focus moves to it when nothing inside took focus as the
  * layer opened, and it must leave the document when the layer closes. A
  * disclosure popover passes none and keeps focus on its button.
+ *
+ * Returns the layer's id, 0 while it is not open, for `askDiscard`.
  */
 export function useLayer(
   onBack: () => void,
   options: {
     open?: boolean; unsaved?: boolean; busy?: boolean; dialog?: RefObject<HTMLElement>
   } = {},
-): void {
+): number {
   const open = options.open ?? true
   const unsaved = options.unsaved ?? false
   // The latest handlers, read when Back arrives rather than when this layer
@@ -206,6 +211,7 @@ export function useLayer(
   useEffect(() => {
     if (!unsaved && id !== 0 && ask?.layer === id) setAsk(null)
   }, [unsaved, id])
+  return id
 }
 
 /**
@@ -312,6 +318,24 @@ export function backTopLayer(): boolean {
   }
   top.handlers.current.onBack()
   return true
+}
+
+/**
+ * Ask "Discard changes?" for something that is not Back: an action that would
+ * throw input away without closing a layer. `layer` ties the question to a
+ * layer's id (from `useLayer`), so it goes when that layer does; 0 ties it to
+ * none. Nothing happens while a question is already showing. Returns a cancel
+ * that withdraws this question, and only this one.
+ */
+export function askDiscard(a: DiscardAsk, layer = 0): () => void {
+  if (ask) return () => {}
+  const mine: DiscardAsk & { layer: number } = {
+    layer,
+    discard: () => { setAsk(null); a.discard() },
+    keep: () => { setAsk(null); a.keep() },
+  }
+  setAsk(mine)
+  return () => { if (ask === mine) setAsk(null) }
 }
 
 function subscribeAsk(fn: () => void): () => void {
