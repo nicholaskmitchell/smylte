@@ -1,16 +1,16 @@
-# Smylte CI on GitLab — ported from .github/workflows/ci.yml, which stays and
-# keeps running on GitHub. Same gates, run in both places.
+# Smylte CI on GitLab — ported from .github/workflows/ci.yml, which is the gate:
+# it runs on every pull request and every push to main, free on a public GitHub
+# repository. These jobs run only from "Run pipeline" in GitLab's UI, so they
+# spend none of the namespace's compute minutes (shared with the maintainer's
+# other projects) unless asked: a fallback, and a second opinion when wanted.
 #
 #   backend         full pytest suite on both interpreters pyproject.toml advertises,
 #                   against a scratch Radicale (see below)
 #   frontend        typecheck, vitest unit + rendering, real-browser layout tier, build
 #   desktop-linux   GTK client build + the shared client unit tests
-#   desktop-windows Windows client build + the same unit tests; only when desktop/
-#                   changes (or from "Run pipeline" in the UI), because Windows
-#                   minutes cost more than Linux ones
-#   android         Android client unit tests, lint and an unsigned build; only
-#                   when android/ or a file its tests read changes, because the
-#                   SDK is a large download
+#   desktop-windows Windows client build + the same unit tests (Windows minutes
+#                   cost more than Linux ones)
+#   android         Android client unit tests, lint and an unsigned build
 #   workflows       desktop-release.yml's publish step against a stubbed `gh` (and record-checksums.sh)
 #   security-*      pip-audit + bandit, and npm audit
 #
@@ -19,16 +19,12 @@
 # with the checksums record-checksums.sh writes) and from GitHub as a fallback.
 #
 # Pull requests mirrored from GitHub arrive as gh-pr-N branches pushed with
-# `ci.skip`, so outside code never runs here unprompted. After reviewing one,
-# run its pipeline by hand from the merge request.
+# `ci.skip`, so outside code never runs here unprompted.
 
 workflow:
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUEST
-      when: never
-    - if: $CI_COMMIT_BRANCH
-    - if: $CI_COMMIT_TAG
+    # Only "Run pipeline", which runs every job.
+    - if: $CI_PIPELINE_SOURCE == "web"
 
 default:
   interruptible: true
@@ -130,11 +126,6 @@ desktop-windows:
   # The Windows client is compiled by CI and never on a user's machine.
   tags: [saas-windows-medium-amd64]
   timeout: 30m
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "web"
-    - changes:
-        - desktop/**/*
-        - .gitlab-ci.yml
   script:
     # The runner image ships .NET SDK 3.1 and 9.0 but not 8, and the projects
     # target net8.0 / net8.0-windows (tests need the 8.0 runtime to execute).
@@ -159,14 +150,6 @@ android:
   # The Android client is compiled by CI and never on a phone. Unsigned here:
   # signing happens only in GitHub's desktop-release.yml.
   image: eclipse-temurin:21-jdk
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "web"
-    - changes:
-        - android/**/*
-        # Read by the Android unit tests (CspTest, IconDriftTest).
-        - frontend/index.html
-        - brand/app-icon.svg
-        - .gitlab-ci.yml
   variables:
     ANDROID_HOME: $CI_PROJECT_DIR/.cache/android-sdk
     GRADLE_USER_HOME: $CI_PROJECT_DIR/.cache/gradle

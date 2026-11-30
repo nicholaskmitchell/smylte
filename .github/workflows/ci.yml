@@ -24,6 +24,39 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    # Which client trees a pull request touches, so the Windows and Android
+    # jobs (the slowest, and the ones most PRs can't affect) run only when they
+    # could break. Every push to main runs them, so nothing lands untested
+    # there. Fails open: if the diff can't be worked out, both run.
+    runs-on: ubuntu-latest
+    outputs:
+      desktop: ${{ steps.diff.outputs.desktop }}
+      android: ${{ steps.diff.outputs.android }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          both() { echo "desktop=true" >> "$GITHUB_OUTPUT"; echo "android=true" >> "$GITHUB_OUTPUT"; }
+          if [ "$EVENT" != pull_request ] || ! git fetch -q --depth=1 origin "$BASE"; then
+            both
+            exit 0
+          fi
+          # HEAD is the pull request merged into its base, so this is its change.
+          changed=$(git diff --name-only FETCH_HEAD HEAD)
+          printf '%s\n' "$changed"
+          touches() { printf '%s\n' "$changed" | grep -qE "$1" && echo true || echo false; }
+          echo "desktop=$(touches '^(desktop/|\.github/workflows/ci\.yml$)')" >> "$GITHUB_OUTPUT"
+          # The files outside android/ that the Android unit tests read (CspTest,
+          # HostProtocolTest, PageBridgeTest, TextZoomTest, IconDriftTest).
+          # backend/tests/test_ci_paths.py fails when a test reads one not listed.
+          echo "android=$(touches '^(android/|frontend/(index\.html|package\.json|vite\.config\.ts|src/android\.ts|src/styles/tokens\.css)$|brand/app-icon\.svg$|\.github/workflows/ci\.yml$)')" >> "$GITHUB_OUTPUT"
+
   backend:
     runs-on: ubuntu-latest
     # Both interpreters `backend/pyproject.toml` advertises, because testing one
@@ -147,6 +180,9 @@ jobs:
   desktop:
     # The Windows client is compiled by CI and never on a user's machine, so
     # without this gate a break would only surface when a release was cut.
+    # Skipped on a pull request that touches nothing under desktop/.
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -190,6 +226,9 @@ jobs:
     # The Android client, for the same reason as the two jobs above: it is
     # compiled by CI and never on a phone. Builds unsigned — signing happens
     # only in desktop-release.yml, which never runs on a pull request.
+    # Skipped on a pull request that touches nothing its build or tests read.
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
