@@ -196,6 +196,35 @@ describe('<TodayView> under Field notes', () => {
     expect(screen.queryByRole('button', { name: 'Set one up' })).not.toBeInTheDocument()
   })
 
+  it('leaves an untimed habit off the focus card: the next timed row is its title', async () => {
+    m.openDay.mockResolvedValue(plan([
+      occurrence({ entry_id: 'h-untimed', title: 'Water', estimate_minutes: null }),
+      occurrence({ entry_id: 'h-zero', title: 'Floss', estimate_minutes: 0, position: 0.5 }),
+      entry({ title: 'Write report' }),
+    ]))
+    setup()
+    await dayList()
+
+    expect(await screen.findByRole('region', { name: 'Write report' })).toHaveClass('focus-card')
+    expect(screen.queryByRole('region', { name: 'Water' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Floss' })).not.toBeInTheDocument()
+    // Still on the day's list, to be ticked from there.
+    expect(screen.getByText('Water')).toBeInTheDocument()
+  })
+
+  it('puts a timed habit first on the focus card', async () => {
+    m.openDay.mockResolvedValue(plan([
+      occurrence({ entry_id: 'h-untimed', title: 'Water', estimate_minutes: null }),
+      occurrence({ entry_id: 'h-timed', title: 'Read', estimate_minutes: 20, position: 0.5 }),
+      entry({ title: 'Write report' }),
+    ]))
+    setup()
+    await dayList()
+
+    expect(await screen.findByRole('region', { name: 'Read' })).toHaveClass('focus-card')
+    expect(screen.queryByRole('region', { name: 'Water' })).not.toBeInTheDocument()
+  })
+
   it('shows the day label under a Habits section', async () => {
     m.openDay.mockResolvedValue(plan([occurrence(), entry({ title: 'Water the plants' })]))
     setup()

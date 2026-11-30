@@ -4973,18 +4973,25 @@ class SmylteService:
     def _focus_queue_rows(rows: list[dict[str, Any]], passed: Iterable[str]) -> list[dict[str, Any]]:
         """The open rows a session could work, in the order it would: habit
         rows first, then the rest, each in plan order; done and set-aside rows
-        skipped. Split from `_focus_queue` so a caller that already holds the
+        skipped, and so are habits with no time to them (a focus session is
+        time spent on something). Split from `_focus_queue` so a caller that already holds the
         day's rows (and wants the rows, not just their ids) does not resolve
         them a second time."""
         passed = set(passed)
-        live = [r for r in rows if not r["done"] and r["entry_id"] not in passed]
+        live = [
+            r for r in rows
+            if not r["done"]
+            and r["entry_id"] not in passed
+            and not display_frame_mod.untimed_habit(r)
+        ]
         habits = [r for r in live if r["kind"] == "habit"]
         rest = [r for r in live if r["kind"] != "habit"]
         return habits + rest
 
     def _focus_queue(self, day: str, s: dict[str, Any]) -> list[str]:
         """The entry ids of `_focus_queue_rows` for the day. No second sort —
-        the plan's order is the queue, apart from habits coming first. That is
+        the plan's order is the queue, apart from habits coming first and untimed
+        habits being left out. That is
         NOT the order `display/frame.py::build_now` has, which keeps plain plan
         order, so a wall's "now" line and a session's cursor can differ when a
         habit sits below a task."""
@@ -5177,6 +5184,9 @@ class SmylteService:
                 rows, _planned = self._resolved_day_rows(day)
                 if entry_id not in {r["entry_id"] for r in rows if not r["done"]}:
                     raise ValueError(f"{entry_id} is not an open row on {day}")
+                if any(r["entry_id"] == entry_id and display_frame_mod.untimed_habit(r)
+                       for r in rows):
+                    raise ValueError(f"{entry_id} is a habit with no time to it")
                 credited = self._focus_settle(day, s, now, keep_running=True)
                 s["passed"] = [p for p in s["passed"] if p != entry_id]
                 s["entry_id"] = entry_id

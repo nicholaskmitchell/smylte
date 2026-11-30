@@ -181,9 +181,27 @@ export interface FocusQueue {
   open: DayEntry[]
 }
 
+/** A habit with no time to it: no estimate, or 0 minutes. The queue skips
+ *  these — a focus session is time spent on something, and a habit with no time
+ *  to it (water the plants) is ticked from the list, not worked. The twin of
+ *  `display/frame.py::untimed_habit`, and the two rules have to be identical:
+ *  FocusView predicts the server's next cursor from `queueOf`. */
+export function untimedHabit(e: Pick<DayEntry, 'kind' | 'estimate_minutes'>): boolean {
+  return e.kind === 'habit' && !e.estimate_minutes
+}
+
+/** The untimed habits still open on the day — not done, dropped or rolled. They
+ *  are never in the queue, so an empty queue with one of these left is not a
+ *  finished day, and FocusView says so rather than "All done." */
+export function openUntimedHabits(entries: DayEntry[]): DayEntry[] {
+  return entries.filter((e) =>
+    untimedHabit(e) && !e.dropped_at && !e.rolled_to && !e.done_at)
+}
+
 /** The open rows in the order the session works them: habit rows first, then
  *  the rest, each in plan order — the order Today paints — with done, dropped,
- *  rolled and set-aside rows gone.
+ *  rolled and set-aside rows gone, and habits with no time to them
+ *  (`untimedHabit`).
  *
  *  PAINTS ONLY. `current` is whatever `s.entry_id` names; this never elects a
  *  row of its own, so nothing here can disagree with the server about what is
@@ -197,7 +215,7 @@ export function queueOf(
   const passed = new Set(s?.passed ?? [])
   const live = orderEntries(entries).filter((e) =>
     !e.dropped_at && !e.rolled_to && !passed.has(e.entry_id)
-    && !finished(e, byKey, tasksLoaded, failedLists))
+    && !untimedHabit(e) && !finished(e, byKey, tasksLoaded, failedLists))
   const ordered = [
     ...live.filter((e) => e.kind === 'habit'),
     ...live.filter((e) => e.kind !== 'habit'),
@@ -214,9 +232,11 @@ export function queueOf(
 }
 
 /** The one fact that may send the surface to `sync`: the row the server named
- *  is no longer open — ticked elsewhere, dropped, rolled, cancelled, gone.
- *  After a sync the server names a row that IS open, so this cannot re-fire;
- *  a disagreement about which row comes NEXT never reaches here. */
+ *  is no longer open — ticked elsewhere, dropped, rolled, cancelled, gone — or
+ *  is an untimed habit, which no session works (a session stored before the
+ *  habit lost its estimate, say). After a sync the server names a row that IS
+ *  open and queued, so this cannot re-fire; a disagreement about which row
+ *  comes NEXT never reaches here. */
 export function currentFinished(
   entries: DayEntry[], tasks: Task[], tasksLoaded: boolean, s: FocusSession | null,
   failedLists: ReadonlySet<string> = NO_FAILED_LISTS,
@@ -225,6 +245,7 @@ export function currentFinished(
   const e = entries.find((x) => x.entry_id === s.entry_id)
   if (!e) return true
   if (e.dropped_at || e.rolled_to) return true
+  if (untimedHabit(e)) return true
   return finished(e, taskIndex(tasks), tasksLoaded, failedLists)
 }
 

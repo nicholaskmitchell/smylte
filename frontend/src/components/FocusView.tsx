@@ -38,8 +38,8 @@ import {
   dockWindow, dragWindow, floatWindow, pinWindow, readState, type DesktopState,
 } from '../desktop'
 import {
-  capReached, clockOf, currentFinished, elapsedIn, isCapped, nextPhase, queueOf, wasAway,
-  workedNow, type FocusSettings,
+  capReached, clockOf, currentFinished, elapsedIn, isCapped, nextPhase, openUntimedHabits,
+  queueOf, wasAway, workedNow, type FocusSettings,
 } from '../focus'
 import { useEscape, useFieldNotes, useToday } from '../hooks'
 import { useI18n } from '../i18n'
@@ -199,9 +199,14 @@ export function FocusView({
     () => queueOf(entries, tasks, loaded, session ?? null, failedLists),
     [entries, tasks, loaded, session, failedLists])
   // The tally counts EVERY open row, set-aside ones included: "3 / 8 done" is a
-  // fact about the day, and setting a row aside did not do it.
+  // fact about the day, and setting a row aside did not do it. `openAll` is the
+  // queue's open rows, so it leaves untimed habits out: it answers "is there
+  // work to start", and `openRows` below is the count of the day.
   const openAll = useMemo(() => queueOf(entries, tasks, loaded, null, failedLists).open.length,
     [entries, tasks, loaded, failedLists])
+  // An untimed habit is never in the queue, but while one is open the day is not done.
+  const untimedOpen = useMemo(() => openUntimedHabits(entries).length, [entries])
+  const openRows = openAll + untimedOpen
   const liveTotal = useMemo(
     () => entries.filter((e) => !e.dropped_at && !e.rolled_to).length, [entries])
   const current = queue.current
@@ -457,7 +462,7 @@ export function FocusView({
       <>
         {session?.ended_at
           ? <p className="focus-empty">{tr('focus.ended', { time: fmtClock(session.ended_at, tf, locale) })}</p>
-          : <p className="focus-empty">{tr('focus.readyHeadline', { count: openAll })}</p>}
+          : <p className="focus-empty">{tr('focus.readyHeadline', { count: openRows })}</p>}
         <div className="focus-actions">
           <button type="button" className="btn" onClick={start}>
             {tr(session ? 'focus.startAgain' : 'focus.start')}
@@ -469,7 +474,7 @@ export function FocusView({
     body = (
       <>
         <p className="focus-empty">
-          {session.passed.length ? tr('focus.queueEmpty') : tr('focus.allDone')}
+          {session.passed.length || untimedOpen > 0 ? tr('focus.queueEmpty') : tr('focus.allDone')}
         </p>
         {session.passed.length > 0 && (
           <p className="focus-hint">{tr('focus.setAside', { count: session.passed.length })}</p>
@@ -584,7 +589,7 @@ export function FocusView({
         <span className="spacer" />
         {plan?.planned && (
           <span className="focus-head__tally">
-            {tr('focus.tally', { done: liveTotal - openAll, total: liveTotal })}
+            {tr('focus.tally', { done: liveTotal - openRows, total: liveTotal })}
           </span>
         )}
         {floating ? (

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -369,6 +370,17 @@ def fmt_time(value: str | None, *, all_day: bool, time_format: str,
     return f"{hour} {suffix}" if stamp.minute == 0 else f"{hour}:{stamp.minute:02d} {suffix}"
 
 
+def untimed_habit(row: Mapping[str, Any]) -> bool:
+    """True for a habit row with no time to it: no estimate, or 0 minutes.
+
+    Focus skips these (service.py, `_focus_queue_rows`), and so does the desk
+    face's next task, which mirrors the app's focus card. A focus session is
+    time spent on something; a habit with no time to it (water the plants) is
+    ticked from the list, not worked. Twin of `frontend/src/focus.ts::untimedHabit`.
+    """
+    return row.get("kind") == "habit" and not row.get("estimate_minutes")
+
+
 def fmt_duration(minutes: Any) -> str:
     """An estimate in minutes as the app spells it, or "" for none.
 
@@ -576,10 +588,11 @@ def build_habits(
     day was done. "4 / 5" is that record, and it costs six characters.
 
     `desk` is the Rev E desk face's opt-in, like `_ref`'s: only with it does a
-    row carry `mark_seed` and the block carry `next`, the first row not done in
-    plan order (the cursor `build_now` takes, in its item shape), which the desk
-    shows above the list with the highlighter. Without it the block is
-    byte-for-byte what it was.
+    row carry `mark_seed` and the block carry `next`, the first open timed
+    row in plan order (the cursor `build_now` takes, in its item shape, over the
+    rows that are not `untimed_habit`s; with no timed row open, the first open
+    row of any kind), which the desk shows above the list with the highlighter.
+    Without it the block is byte-for-byte what it was.
     """
     habits, tasks = [], []
     for row in rows:
@@ -624,7 +637,16 @@ def build_habits(
         "preview_hint": text(language, "not_planned_hint"),
     }
     if desk:
-        block["next"] = build_now(rows=rows, planned=planned, language=language)["current"]
+        # The app's focus card skips untimed habits, so the desk's "next" is the
+        # first open TIMED row in plan order. With no timed row open it falls back
+        # to the first open row of any kind, so an untimed habit is shown as the
+        # last thing left rather than "All done" while it is open. `build_now`
+        # itself (the wall's Now face) is left alone.
+        timed = [r for r in rows if not untimed_habit(r)]
+        block["next"] = (
+            build_now(rows=timed, planned=planned, language=language)["current"]
+            or build_now(rows=rows, planned=planned, language=language)["current"]
+        )
     return block
 
 

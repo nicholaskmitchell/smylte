@@ -260,6 +260,48 @@ describe('<FocusView>', () => {
   })
 })
 
+describe('<FocusView> with an untimed habit', () => {
+  const habit = (o: Partial<DayEntry> = {}) => entry({
+    entry_id: 'h1', kind: 'habit', source: 'habit', habit_id: 'hb', title: 'Water the plants',
+    position: 0, estimate_minutes: null, ...o,
+  })
+
+  it('does not call the day done while one is open: the queue is empty, not finished', async () => {
+    m.day.mockResolvedValue(plan([habit()]))
+    m.focus.mockResolvedValue(session({ entry_id: null }))
+    show()
+    expect(await screen.findByText('Nothing left in the queue.')).toBeInTheDocument()
+    expect(screen.queryByText('All done.')).not.toBeInTheDocument()
+  })
+
+  it('counts an open untimed habit as open in the tally: 0 done of 3', async () => {
+    m.day.mockResolvedValue(plan([
+      habit(),
+      entry({ entry_id: 'n1', title: 'Memo', position: 1 }),
+      entry({ entry_id: 'n2', title: 'Invoice', position: 2 }),
+    ]))
+    show()
+    await screen.findByRole('heading', { name: 'Memo' })
+    expect(screen.getByText('0 / 3 done')).toBeInTheDocument()
+  })
+
+  it('counts an open untimed habit in the ready headline', async () => {
+    m.day.mockResolvedValue(plan([habit()]))
+    m.focus.mockResolvedValue(null)
+    show()
+    expect(await screen.findByText('1 thing on the day.')).toBeInTheDocument()
+    expect(screen.getByText('0 / 1 done')).toBeInTheDocument()
+  })
+
+  it('says "All done." once the untimed habit is ticked', async () => {
+    m.day.mockResolvedValue(plan([habit({ done_at: '2026-09-03T08:30:00.000Z' })]))
+    m.focus.mockResolvedValue(session({ entry_id: null }))
+    show()
+    expect(await screen.findByText('All done.')).toBeInTheDocument()
+    expect(screen.queryByText('Nothing left in the queue.')).not.toBeInTheDocument()
+  })
+})
+
 describe('the floating window', () => {
   const host = (over: Record<string, unknown>) =>
     vi.mocked(readState).mockResolvedValue({

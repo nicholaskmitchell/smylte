@@ -273,7 +273,7 @@ def test_habits_come_first_as_today_paints_them(svc, clock):
     """Today draws its habit rows above the day's rows; the queue follows what
     the owner sees rather than the raw column order, under which an
     unpositioned habit would sort last."""
-    svc.create_habit(title="Stretch")
+    svc.create_habit(title="Stretch", estimate_minutes=10)
     today = _open_with_notes(svc, "Memo")
     s = svc.start_focus(today)
     plan = svc.open_day(today, create=False)
@@ -290,10 +290,10 @@ def test_focus_queue_rows_is_habits_first_and_skips_passed():
     is queued and falls to the head when it is not."""
     rows = [
         {"entry_id": "t1", "kind": "task", "done": False},
-        {"entry_id": "h1", "kind": "habit", "done": False},
+        {"entry_id": "h1", "kind": "habit", "done": False, "estimate_minutes": 15},
         {"entry_id": "n1", "kind": "note", "done": False},
-        {"entry_id": "h2", "kind": "habit", "done": True},
-        {"entry_id": "h3", "kind": "habit", "done": False},
+        {"entry_id": "h2", "kind": "habit", "done": True, "estimate_minutes": 15},
+        {"entry_id": "h3", "kind": "habit", "done": False, "estimate_minutes": 15},
         {"entry_id": "t2", "kind": "task", "done": False},
     ]
     queue = service_mod.SmylteService._focus_queue_rows(rows, ["t2"])
@@ -304,6 +304,74 @@ def test_focus_queue_rows_is_habits_first_and_skips_passed():
     assert service_mod.SmylteService._cursor_of(ids, "t2") == "h1"
     assert service_mod.SmylteService._cursor_of(ids, None) == "h1"
     assert service_mod.SmylteService._cursor_of([], "t1") is None
+
+
+def test_focus_queue_rows_leaves_untimed_habits_out():
+    """A habit with no time to it (no estimate, or 0 minutes) is ticked from
+    the list, not worked: the queue skips it. Timed habits, untimed tasks and
+    notes stay, whatever their estimate."""
+    rows = [
+        {"entry_id": "hn", "kind": "habit", "done": False, "estimate_minutes": None},
+        {"entry_id": "h0", "kind": "habit", "done": False, "estimate_minutes": 0},
+        {"entry_id": "hm", "kind": "habit", "done": False},
+        {"entry_id": "t0", "kind": "task", "done": False, "estimate_minutes": None},
+        {"entry_id": "ht", "kind": "habit", "done": False, "estimate_minutes": 5},
+        {"entry_id": "n0", "kind": "note", "done": False, "estimate_minutes": 0},
+    ]
+    queue = service_mod.SmylteService._focus_queue_rows(rows, [])
+    assert [r["entry_id"] for r in queue] == ["ht", "t0", "n0"]
+
+
+def test_start_skips_an_untimed_habit_and_a_timed_one_comes_back(svc, clock):
+    svc.create_habit(title="Water the plants")
+    today = _open_with_notes(svc, "Memo")
+    plan = svc.open_day(today, create=False)
+    habit = next(e for e in plan["entries"] if e["kind"] == "habit")
+    s = svc.start_focus(today)
+    assert s["entry_id"] == "n1"
+    assert habit["entry_id"] not in svc._focus_queue(today, s)
+    svc.patch_day_entry(today, habit["entry_id"], estimate_minutes=15)
+    queue = svc._focus_queue(today, s)
+    assert queue[0] == habit["entry_id"]
+    # The cursor stays on the stored row while it is still queued.
+    assert svc.focus_clock(today, "sync")["entry_id"] == "n1"
+    # And an estimate of 0 takes it out again.
+    svc.patch_day_entry(today, habit["entry_id"], estimate_minutes=0)
+    assert habit["entry_id"] not in svc._focus_queue(today, s)
+    # A fresh session lands on the first timed row, not the habit.
+    svc.focus_clock(today, "end")
+    assert svc.start_focus(today)["entry_id"] == "n1"
+
+
+def test_select_refuses_an_untimed_habit(svc, clock):
+    """A habit with no time to it is never queued, so a jump to it is refused
+    like any row that cannot be worked; timing it makes it selectable."""
+    svc.create_habit(title="Water the plants")
+    today = _open_with_notes(svc, "Memo")
+    habit = next(e for e in svc.open_day(today, create=False)["entries"]
+                 if e["kind"] == "habit")
+    svc.start_focus(today)
+    with pytest.raises(ValueError) as caught:
+        svc.focus_cursor(today, "select", entry_id=habit["entry_id"])
+    assert "no time" in str(caught.value)
+    assert svc.get_focus(today)["entry_id"] == "n1"
+    svc.patch_day_entry(today, habit["entry_id"], estimate_minutes=15)
+    s = svc.focus_cursor(today, "select", entry_id=habit["entry_id"])
+    assert s["entry_id"] == habit["entry_id"]
+
+
+def test_a_live_session_on_an_untimed_habit_moves_to_the_queue_head_on_sync(svc, clock):
+    """A session whose stored cursor is a habit with no time to it (it was
+    queued when the session started, or the row was edited since) is not left
+    on it: `sync` names the head of the queue."""
+    svc.create_habit(title="Water the plants")
+    today = _open_with_notes(svc, "Memo")
+    habit = next(e for e in svc.open_day(today, create=False)["entries"]
+                 if e["kind"] == "habit")
+    svc.start_focus(today)
+    store.update_focus_session(svc._conn, today, entry_id=habit["entry_id"])
+    assert svc.get_focus(today)["entry_id"] == habit["entry_id"]
+    assert svc.focus_clock(today, "sync")["entry_id"] == "n1"
 
 
 def test_end_settles_and_a_later_start_is_a_fresh_session(svc, clock):

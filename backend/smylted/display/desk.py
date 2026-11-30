@@ -473,12 +473,18 @@ def _plan_list(block: dict[str, Any], focus: dict[str, Any] | None
     heading is drawn only over a row that fits, and a section that fills to the
     bottom with anything left behind it gives its last line to the count. The
     focus row is left out: it is shown above, with the highlighter.
+
+    The items carry no id (a uid has no business in a body), so the focus row
+    is found by the rule that chose it (`frame.build_habits`): the first open
+    row of its kind, skipping untimed habits unless the focus is one itself,
+    which happens only when no timed row is open.
     """
     habits, tasks = list(block["habits"]), list(block["tasks"])
     if focus is not None:
         pool = habits if focus.get("kind") == "habit" else tasks
+        skip_untimed = not frame_mod.untimed_habit(focus)
         for i, row in enumerate(pool):
-            if not row["done"]:
+            if not row["done"] and not (skip_untimed and frame_mod.untimed_habit(row)):
                 del pool[i]
                 break
     counts = block["counts"]

@@ -548,6 +548,129 @@ def test_mark_seed_is_the_apps_task_key_seed_and_the_uid_stays_out():
     assert not any(uid and uid in body for *_, uid, _ in demo.ROWS)
 
 
+def _habit_day(habit_minutes) -> list[dict]:
+    return [
+        {"kind": "habit", "title": "Water the plants", "done": False,
+         "estimate_minutes": habit_minutes},
+        {"kind": "task", "title": "Write report", "done": False, "source_id": "comp-i",
+         "estimate_minutes": 30},
+    ]
+
+
+def _desk_habits(rows: list[dict]) -> dict:
+    return F.build_frame(
+        display={**demo.DISPLAY, "mode": "habits"}, day=demo.DAY, generated_at="t",
+        language="en", time_format="12h", sources=list(demo.LISTS), rows=rows,
+        planned=True, desk=True)["habits"]
+
+
+@pytest.mark.parametrize("minutes", [None, 0])
+def test_the_desk_next_skips_an_untimed_habit(minutes):
+    assert F.untimed_habit(_habit_day(minutes)[0])
+    block = _desk_habits(_habit_day(minutes))
+    assert block["next"]["text"] == "Write report"
+    # The habit is still listed: only the "next" pick leaves it out.
+    assert [h["text"] for h in block["habits"]] == ["Water the plants"]
+
+
+def test_the_desk_next_can_be_a_timed_habit():
+    rows = _habit_day(20)
+    assert not F.untimed_habit(rows[0])
+    assert _desk_habits(rows)["next"]["text"] == "Water the plants"
+
+
+def test_the_desk_next_is_the_first_timed_row_and_the_list_draws_the_rest(monkeypatch):
+    """An untimed habit first in the plan, then a timed habit, then a task: the
+    next is the timed habit, and the list draws the other two rows — the focus
+    row once, in the slot, and not again in the list."""
+    rows = [
+        {"kind": "habit", "title": "Water the plants", "done": False,
+         "estimate_minutes": None},
+        {"kind": "habit", "title": "Read", "done": False, "estimate_minutes": 20},
+        {"kind": "task", "title": "Write report", "done": False, "source_id": "comp-i",
+         "estimate_minutes": 30},
+    ]
+    frame = F.build_frame(
+        display={**demo.DISPLAY, "mode": "habits"}, day=demo.DAY, generated_at="t",
+        language="en", time_format="12h", sources=list(demo.LISTS), rows=rows,
+        planned=True, desk=True)
+    block = frame["habits"]
+    assert block["next"]["text"] == "Read"
+    planned, missed = desk._plan_list(block, block["next"])
+    assert missed == 0
+    assert [v[0]["text"] for kind, v in planned if kind == "row"] == [
+        "Water the plants", "Write report"]
+    trace = _trace(monkeypatch)
+    _image(frame)
+    assert [t for role, _, t in trace if role == "item"] == ["Water the plants", "Write report"]
+    assert [t for role, _, t in trace if role == "focus"] == ["Read"]
+
+
+def test_the_desk_next_falls_back_to_an_untimed_habit_left_open(monkeypatch):
+    """With nothing timed open, the untimed habit is the last thing left: it is
+    the next, and the slot does not say the day is done."""
+    rows = [
+        {"kind": "habit", "title": "Water the plants", "done": False,
+         "estimate_minutes": None},
+        {"kind": "task", "title": "Write report", "done": True, "source_id": "comp-i",
+         "estimate_minutes": 30},
+    ]
+    frame = F.build_frame(
+        display={**demo.DISPLAY, "mode": "habits"}, day=demo.DAY, generated_at="t",
+        language="en", time_format="12h", sources=list(demo.LISTS), rows=rows,
+        planned=True, desk=True)
+    block = frame["habits"]
+    assert block["next"]["text"] == "Water the plants"
+    trace = _trace(monkeypatch)
+    _image(frame)
+    focus = [t for role, _, t in trace if role == "focus"]
+    assert focus == ["Water the plants"]
+    assert block["all_done_text"] not in focus
+    # And the list does not draw it a second time.
+    assert "Water the plants" not in [t for role, _, t in trace if role == "item"]
+
+
+def test_the_desk_next_is_an_only_untimed_habit_not_the_empty_text(monkeypatch):
+    rows = [{"kind": "habit", "title": "Water the plants", "done": False,
+             "estimate_minutes": 0}]
+    frame = F.build_frame(
+        display={**demo.DISPLAY, "mode": "habits"}, day=demo.DAY, generated_at="t",
+        language="en", time_format="12h", sources=list(demo.LISTS), rows=rows,
+        planned=True, desk=True)
+    block = frame["habits"]
+    assert block["next"]["text"] == "Water the plants"
+    trace = _trace(monkeypatch)
+    _image(frame)
+    focus = [t for role, _, t in trace if role == "focus"]
+    assert focus == ["Water the plants"]
+    assert block["empty_text"] not in focus
+
+
+def test_untimed_habit_means_a_habit_with_no_time_only():
+    assert F.untimed_habit({"kind": "habit"})
+    assert not F.untimed_habit({"kind": "habit", "estimate_minutes": 5})
+    assert not F.untimed_habit({"kind": "task", "estimate_minutes": None})
+    assert not F.untimed_habit({"kind": "note", "estimate_minutes": 0})
+
+
+@pytest.mark.parametrize("minutes", [None, 0])
+def test_the_wall_now_face_still_includes_an_untimed_habit(minutes):
+    """`build_now` is the wall's Now face and stays as it was: legacy wall frames
+    are byte-identical, so an untimed habit first in the plan is still the one
+    it is on."""
+    now = F.build_now(rows=_habit_day(minutes), planned=True, language="en")
+    assert now["current"]["text"] == "Water the plants"
+
+
+def test_the_keys_of_a_frame_without_desk_are_unchanged_by_untimed_habits():
+    rows = _habit_day(None)
+    plain = F.build_frame(
+        display={**demo.DISPLAY, "mode": "habits"}, day=demo.DAY, generated_at="t",
+        language="en", time_format="12h", sources=list(demo.LISTS), rows=rows,
+        planned=True)
+    assert "next" not in plain["habits"]
+
+
 def test_the_desk_keys_are_opt_in():
     kwargs = dict(day=demo.DAY, generated_at="t", language="en", time_format="12h",
                   sources=list(demo.LISTS), rows=demo.rows(3), planned=True)
@@ -557,8 +680,10 @@ def test_the_desk_keys_are_opt_in():
     for key in ("next", "weekday", "date"):
         assert key not in plain["habits"]
     assert not any("mark_seed" in r for r in plain["habits"]["tasks"])
+    # The desk's next mirrors the app's focus card, which skips untimed habits.
     assert deskf["habits"]["next"] == F.build_now(
-        rows=demo.rows(3), planned=True, language="en")["current"]
+        rows=[r for r in demo.rows(3) if not F.untimed_habit(r)], planned=True,
+        language="en")["current"]
     assert (deskf["habits"]["weekday"], deskf["habits"]["date"]) == ("Wednesday", "Nov 25")
     assert F.desk_date("2026-11-25", "de") == ("Mittwoch", "25. Nov.")
 

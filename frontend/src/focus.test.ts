@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AWAY_GRACE_S, DEFAULT_FOCUS, capReached, clockOf, currentFinished, elapsedIn, isCapped,
-  nextPhase, queueOf, sanitizeFocusSettings, wasAway, workedNow,
+  nextPhase, openUntimedHabits, queueOf, sanitizeFocusSettings, untimedHabit, wasAway, workedNow,
 } from './focus'
 import type { DayEntry, FocusSession, Task } from './api'
 
@@ -123,7 +123,10 @@ describe('the queue', () => {
   const rows = [
     entry({ entry_id: 'n1', position: 1 }),
     entry({ entry_id: 't2', kind: 'task', list: 'l1', uid: 'u1', title: null, position: 2 }),
-    entry({ entry_id: 'h1', kind: 'habit', source: 'habit', habit_id: 'hb', position: null }),
+    entry({
+      entry_id: 'h1', kind: 'habit', source: 'habit', habit_id: 'hb', position: null,
+      estimate_minutes: 10,
+    }),
     entry({ entry_id: 'n3', position: 3, done_at: '2026-09-03T08:30:00.000Z' }),
     entry({ entry_id: 'n4', position: 4, dropped_at: '2026-09-03T08:30:00.000Z' }),
     entry({ entry_id: 'n5', position: 5 }),
@@ -141,6 +144,44 @@ describe('the queue', () => {
     for (const gone of ['n3', 'n4', 'n5', 'n6']) {
       expect(q.open.some((e) => e.entry_id === gone)).toBe(false)
     }
+  })
+
+  it('skips an untimed habit, null or 0 minutes, and keeps a timed one first', () => {
+    const habit = (id: string, estimate: number | null) => entry({
+      entry_id: id, kind: 'habit', source: 'habit', habit_id: id, position: null,
+      estimate_minutes: estimate,
+    })
+    const day = [
+      habit('hn', null), habit('h0', 0), habit('ht', 15),
+      entry({ entry_id: 'n1', position: 1, estimate_minutes: 0 }),
+      entry({ entry_id: 't2', kind: 'task', list: 'l1', uid: 'u1', title: null, position: 2 }),
+    ]
+    const q = queueOf(day, [task()], true, session({ entry_id: null }))
+    // The untimed habits are gone; the timed one leads; untimed notes and tasks stay.
+    expect(q.open.map((e) => e.entry_id)).toEqual(['ht', 'n1', 't2'])
+    // Even a session whose cursor names one is not painted on it.
+    expect(queueOf(day, [task()], true, session({ entry_id: 'hn' })).current).toBeNull()
+  })
+
+  it('knows an untimed habit: a habit, with no estimate or 0 minutes', () => {
+    expect(untimedHabit({ kind: 'habit', estimate_minutes: null })).toBe(true)
+    expect(untimedHabit({ kind: 'habit', estimate_minutes: 0 })).toBe(true)
+    expect(untimedHabit({ kind: 'habit', estimate_minutes: 5 })).toBe(false)
+    expect(untimedHabit({ kind: 'task', estimate_minutes: null })).toBe(false)
+    expect(untimedHabit({ kind: 'note', estimate_minutes: 0 })).toBe(false)
+  })
+
+  it('lists the untimed habits still open on the day', () => {
+    const habit = (o: Partial<DayEntry>) => entry({ kind: 'habit', estimate_minutes: null, ...o })
+    expect(openUntimedHabits([
+      habit({ entry_id: 'a' }),
+      habit({ entry_id: 'b', estimate_minutes: 0 }),
+      habit({ entry_id: 'c', done_at: '2026-09-03T08:30:00.000Z' }),
+      habit({ entry_id: 'd', dropped_at: '2026-09-03T08:30:00.000Z' }),
+      habit({ entry_id: 'e', rolled_to: '2026-09-04' }),
+      habit({ entry_id: 'f', estimate_minutes: 10 }),
+      entry({ entry_id: 'g' }),
+    ]).map((e) => e.entry_id)).toEqual(['a', 'b'])
   })
 
   it('never elects a current row of its own', () => {
@@ -172,6 +213,18 @@ describe('the queue', () => {
     expect(currentFinished(rows, [], true, null)).toBe(false)
     // A disagreement about what is NEXT is not a fact: an open named row stays.
     expect(currentFinished(rows, [], true, session({ entry_id: 'n5' }))).toBe(false)
+  })
+
+  it('syncs a session whose named row is an open untimed habit, and leaves a timed one', () => {
+    const habit = (id: string, estimate: number | null) => entry({
+      entry_id: id, kind: 'habit', source: 'habit', habit_id: id, position: null,
+      estimate_minutes: estimate,
+    })
+    const day = [habit('hn', null), habit('h0', 0), habit('ht', 15)]
+    // The server never queues these, so a cursor on one is sent to the queue head.
+    expect(currentFinished(day, [], true, session({ entry_id: 'hn' }))).toBe(true)
+    expect(currentFinished(day, [], true, session({ entry_id: 'h0' }))).toBe(true)
+    expect(currentFinished(day, [], true, session({ entry_id: 'ht' }))).toBe(false)
   })
 })
 
