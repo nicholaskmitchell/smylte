@@ -163,7 +163,7 @@ its description.
 
 ## License
 
-Copyright © 2026 Nicholas K. Mitchell.
+Copyright © 2026 Nicholas K. Mitchell, dba Ornery Labs.
 
 Smylte is licensed under the **GNU Affero General Public License, version 3
 only** (`AGPL-3.0-only`). See [`LICENSE`](LICENSE). If you run a modified copy
